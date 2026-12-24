@@ -68,13 +68,9 @@ jobs:
             npx electron-builder --win nsis --publish never
           }
 
-      - name: Upload installer & desktop package artifacts
+      - name: Upload Windows installer (.exe only)
         uses: actions/upload-artifact@v4
         with:
-          name: AvaFlow-Windows-Installer
+          name: AvaFlow-Setup
           if-no-files-found: error
-          path: |
-            release-staging/dist-exe/AvaFlow-Setup.exe
-            release-staging/dist-exe/latest.yml
-            release-staging/dist-exe/*.blockmap
-            release-artifacts/AvaFlow-Windows-Desktop.zip
+          path: release-staging/dist-exe/AvaFlow-Setup.exe

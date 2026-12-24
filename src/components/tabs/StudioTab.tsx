@@ -13,6 +13,7 @@ import {
   Redo2,
   Replace,
   RotateCcw,
+  Send,
   Sparkles,
   Square,
   TextQuote,
@@ -40,6 +41,7 @@ import {
   MAX_AUDIO_DURATION_LABEL,
   MAX_AUDIO_FILE_SIZE_MB,
 } from "../../utils/audioValidation";
+import { copyToClipboard } from "../../utils/clipboard";
 import { estimateReadingTimeLabel, normalizePersianText } from "../../utils/persianText";
 
 interface StudioTabProps {
@@ -134,10 +136,34 @@ export function StudioTab({
 
   const handleCopy = async () => {
     if (!currentText.trim()) return;
-    await navigator.clipboard.writeText(currentText);
-    setCopied(true);
-    onNotify("متن در کلیپ‌بورد کپی شد");
-    window.setTimeout(() => setCopied(false), 1600);
+    const ok = await copyToClipboard(currentText);
+    if (ok) {
+      setCopied(true);
+      onNotify("متن در کلیپ‌بورد کپی شد");
+      window.setTimeout(() => setCopied(false), 1600);
+    } else {
+      onNotify("کپی خودکار انجام نشد؛ متن را انتخاب و Ctrl+C بزنید");
+    }
+  };
+
+  const handleInjectNow = async () => {
+    if (!currentText.trim()) return;
+    const bridge = window.avaflowDesktop;
+    if (!bridge?.typeTextIntoActiveApp) {
+      await handleCopy();
+      return;
+    }
+    onNotify("در حال تزریق به آخرین برنامه فعال...");
+    const res = await bridge.typeTextIntoActiveApp(currentText, {
+      restoreClipboard: appearance.autoTypeRestoreClipboard ?? true,
+      trailingSpace: appearance.autoTypeTrailingSpace ?? true,
+    });
+    if (res?.ok) {
+      const target = res.targetProcess || res.targetTitle || "";
+      onNotify(target ? `متن در «${target}» تزریق شد` : "متن در برنامه فعال تزریق شد");
+    } else {
+      onNotify(res?.error || "متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید)");
+    }
   };
 
   const handleFixPersian = () => {
@@ -609,6 +635,19 @@ export function StudioTab({
             >
               <Volume2 className="h-3.5 w-3.5" />
               <span>پخش صوتی</span>
+            </button>
+          )}
+
+          {typeof window !== "undefined" && window.avaflowDesktop?.typeTextIntoActiveApp && (
+            <button
+              type="button"
+              disabled={!currentText.trim()}
+              onClick={handleInjectNow}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/35 px-2.5 py-1.5 text-[11px] text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-35 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="تزریق مستقیم متن به آخرین برنامه یا نوار آدرس مرورگر"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>تزریق</span>
             </button>
           )}
 

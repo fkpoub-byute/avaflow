@@ -72,6 +72,19 @@ const PRELOAD_CJS = `const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("avaflowDesktop", {
   isDesktop: true,
   setIgnoreMouseEvents: (ignore) => ipcRenderer.send("overlay:ignore-mouse", Boolean(ignore)),
+  setPinned: (pinned) => ipcRenderer.send("overlay:set-pinned", Boolean(pinned)),
+  setFocusable: (focusable) => ipcRenderer.send("overlay:set-focusable", Boolean(focusable)),
+  onTopEdgeHover: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("overlay:top-edge-hover", listener);
+    return () => ipcRenderer.removeListener("overlay:top-edge-hover", listener);
+  },
+  onShowIsland: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("overlay:show-island", listener);
+    return () => ipcRenderer.removeListener("overlay:show-island", listener);
+  },
+  copyText: (text) => ipcRenderer.invoke("system:copy-text", String(text ?? "")),
   openMicSettings: () => ipcRenderer.invoke("system:open-mic-settings"),
   getSystemInfo: () => ipcRenderer.invoke("system:info"),
   getInstallDir: () => ipcRenderer.invoke("models:get-install-dir"),
@@ -1300,12 +1313,28 @@ function stripBase64Prefix(raw) {
   return trimmed.replace(/\\s+/g, "");
 }
 
+function isPathInsideDir(targetPath, baseDir) {
+  try {
+    const resolvedTarget = path.resolve(String(targetPath || ""));
+    const resolvedBase = path.resolve(String(baseDir || ""));
+    return resolvedTarget === resolvedBase || resolvedTarget.startsWith(resolvedBase + path.sep);
+  } catch {
+    return false;
+  }
+}
+
 async function handleNodeProxy(req, res) {
   try {
     const body = await readJsonBody(req);
-    const targetUrl = String(body.url || "");
-    if (!/^https?:\\/\\//i.test(targetUrl)) {
+    const targetUrl = String(body.url || "").trim();
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(targetUrl);
+    } catch {
       return sendJson(res, 400, { error: "آدرس Endpoint معتبر نیست." });
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return sendJson(res, 400, { error: "فقط آدرس‌های http و https مجاز هستند." });
     }
     const method = ["GET", "POST", "HEAD"].includes(String(body.method || "POST").toUpperCase())
       ? String(body.method || "POST").toUpperCase()
@@ -1313,8 +1342,9 @@ async function handleNodeProxy(req, res) {
     const headers = {};
     if (body.headers && typeof body.headers === "object") {
       for (const [k, v] of Object.entries(body.headers)) {
-        if (["host", "content-length", "connection"].includes(k.toLowerCase())) continue;
-        if (v !== undefined && v !== null) headers[k] = String(v);
+        const cleanKey = String(k || "").replace(/[\\r\\n:]/g, "").trim();
+        if (!cleanKey || ["host", "content-length", "connection", "cookie"].includes(cleanKey.toLowerCase())) continue;
+        if (v !== undefined && v !== null) headers[cleanKey] = String(v).replace(/[\\r\\n]/g, "");
       }
     }
     const lowerKeys = new Set(Object.keys(headers).map((k) => k.toLowerCase()));
@@ -1336,10 +1366,11 @@ async function handleNodeProxy(req, res) {
         const form = new FormData();
         const raw = Buffer.from(stripBase64Prefix(body.bodyBase64), "base64");
         const cleanMime = String(body.mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+        const safeFileName = String(body.fileName || "ava-audio.webm").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "ava-audio.webm";
         form.append(
-          String(body.audioField || "file"),
+          String(body.audioField || "file").replace(/[\\r\\n"]/g, ""),
           new Blob([raw], { type: cleanMime }),
-          String(body.fileName || "ava-audio.webm"),
+          safeFileName,
         );
         if (body.fields && typeof body.fields === "object") {
           for (const [fk, fv] of Object.entries(body.fields)) {
@@ -1354,13 +1385,23 @@ async function handleNodeProxy(req, res) {
     const timer = setTimeout(() => controller.abort(), 55000);
     let upstream;
     try {
-      upstream = await fetch(targetUrl, { method, headers, body: fetchBody, signal: controller.signal });
+      upstream = await fetch(targetUrl, {
+        method,
+        headers,
+        body: fetchBody,
+        redirect: "error",
+        signal: controller.signal,
+      });
     } finally {
       clearTimeout(timer);
     }
     const ct = upstream.headers.get("content-type") || "application/octet-stream";
     const buf = Buffer.from(await upstream.arrayBuffer());
-    res.writeHead(upstream.status, { "Content-Type": ct, "Cache-Control": "no-store" });
+    res.writeHead(upstream.status, {
+      "Content-Type": ct,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
     res.end(buf);
   } catch (err) {
     if (err && err.name === "AbortError") {
@@ -1454,6 +1495,21 @@ function startLocalHttpServer() {
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
+        const expectedHost = \`127.0.0.1:\${LOCAL_PORT}\`;
+        const reqHost = String(req.headers.host || "").toLowerCase();
+        if (reqHost && reqHost !== expectedHost) {
+          res.writeHead(403, { "X-Content-Type-Options": "nosniff" });
+          return res.end("Forbidden");
+        }
+        const origin = String(req.headers.origin || "");
+        if (req.method === "POST" && origin && origin !== \`http://\${expectedHost}\`) {
+          res.writeHead(403, { "X-Content-Type-Options": "nosniff" });
+          return res.end("Forbidden");
+        }
+
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Referrer-Policy", "no-referrer");
+
         const urlObj = new URL(req.url || "/", \`http://127.0.0.1:\${LOCAL_PORT}\`);
         const reqPath = decodeURIComponent(urlObj.pathname);
 
@@ -1503,6 +1559,7 @@ function startLocalHttpServer() {
           res.writeHead(200, {
             "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
             "Cache-Control": isImmutable ? "public, max-age=31536000, immutable" : "no-cache",
+            "X-Content-Type-Options": "nosniff",
           });
           return res.end(cachedExact);
         }
@@ -1515,6 +1572,7 @@ function startLocalHttpServer() {
         const headers = {
           "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
           "Cache-Control": isImmutable ? "public, max-age=31536000, immutable" : "no-cache",
+          "X-Content-Type-Options": "nosniff",
         };
         if (staticAssetCache.has(fileToServe)) {
           res.writeHead(200, headers);
@@ -1532,8 +1590,9 @@ function startLocalHttpServer() {
           res.end(buf);
         });
       } catch (err) {
+        logEvent("error", "Local HTTP error: " + String(err?.message || err));
         res.writeHead(500);
-        res.end("Internal Error: " + (err?.message || ""));
+        res.end("Internal Error");
       }
     });
     server.on("error", reject);
@@ -1610,6 +1669,7 @@ function createOverlayWindow() {
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
+    focusable: false,
     resizable: false,
     movable: false,
     minimizable: false,
@@ -1622,7 +1682,8 @@ function createOverlayWindow() {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      backgroundThrottling: true,
+      sandbox: true,
+      backgroundThrottling: false,
       spellcheck: false,
     },
   });
@@ -1641,26 +1702,120 @@ function createOverlayWindow() {
   screen.on("display-added", syncBounds);
   screen.on("display-removed", syncBounds);
 
-  mainWindow.loadURL(\`http://127.0.0.1:\${LOCAL_PORT}/?desktop=1\`);
-  mainWindow.once("ready-to-show", () => mainWindow.showInactive());
+  const localOrigin = \`http://127.0.0.1:\${LOCAL_PORT}\`;
+  mainWindow.loadURL(\`\${localOrigin}/?desktop=1\`);
+  mainWindow.once("ready-to-show", () => {
+    mainWindow.showInactive();
+    mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
+    mainWindow.moveTop();
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\\/\\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!String(url || "").startsWith(localOrigin)) {
+      event.preventDefault();
+      if (/^https?:\\/\\//i.test(url)) shell.openExternal(url);
+    }
+  });
   mainWindow.on("closed", () => {
     stopIgnoreMouseWatchdog();
+    stopOverlayWatchdog();
     mainWindow = null;
   });
+  startOverlayWatchdog();
 }
 
 let currentIgnoreMouse = true;
+let currentPinned = true;
 let ignoreMouseWatchdog = null;
+let overlayWatchdogTimer = null;
+let lastTopEdgeEmitMs = 0;
+let lastZOrderKickMs = 0;
+let lastTrackFgMs = 0;
 
 function stopIgnoreMouseWatchdog() {
   if (ignoreMouseWatchdog) {
     clearInterval(ignoreMouseWatchdog);
     ignoreMouseWatchdog = null;
   }
+}
+
+function stopOverlayWatchdog() {
+  if (overlayWatchdogTimer) {
+    clearInterval(overlayWatchdogTimer);
+    overlayWatchdogTimer = null;
+  }
+}
+
+function revealOverlayNow(sendShowEvent) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (!mainWindow.isVisible()) mainWindow.showInactive();
+    mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
+    mainWindow.moveTop();
+    if (sendShowEvent) {
+      mainWindow.webContents.send("overlay:show-island");
+    }
+  } catch {
+    // ignore transient window errors
+  }
+}
+
+function startOverlayWatchdog() {
+  if (overlayWatchdogTimer) return;
+  overlayWatchdogTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      stopOverlayWatchdog();
+      return;
+    }
+    const s = readSettings();
+    const hiddenByRule = Boolean(s.manualPaused) || Boolean(currentHiddenByApp) || Boolean(currentHiddenByFullscreen);
+    const now = Date.now();
+
+    // 1) Continuously remember the active external window (so clicking Mic with mouse STILL knows Chrome URL bar / Word / Notepad!)
+    if (process.platform === "win32" && win32WorkerReady && now - lastTrackFgMs > 950) {
+      lastTrackFgMs = now;
+      rememberForegroundWindowWin32().catch(() => {});
+    }
+
+    if (hiddenByRule) return;
+
+    // 2) Keep Dynamic Island visible & above normal desktop windows (never lost behind Chrome/Word!)
+    if (now - lastZOrderKickMs > 2800) {
+      lastZOrderKickMs = now;
+      try {
+        if (!mainWindow.isVisible()) {
+          mainWindow.showInactive();
+        }
+        mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
+        if (currentPinned) mainWindow.moveTop();
+      } catch {
+        // ignore
+      }
+    }
+
+    // 3) Native Windows top-edge hover detector — reliably reveals the Dynamic Island even when ignoreMouseEvents is true!
+    try {
+      const pt = screen.getCursorScreenPoint();
+      const b = mainWindow.getBounds();
+      const nearTopEdge = pt.y >= b.y - 2 && pt.y <= b.y + 18;
+      const inCenterBand = pt.x >= b.x + b.width * 0.12 && pt.x <= b.x + b.width * 0.88;
+      if (nearTopEdge && inCenterBand && now - lastTopEdgeEmitMs > 320) {
+        lastTopEdgeEmitMs = now;
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
+        mainWindow.moveTop();
+        mainWindow.webContents.send("overlay:top-edge-hover");
+        if (currentIgnoreMouse) {
+          applyIgnoreMouse(false);
+        }
+      }
+    } catch {
+      // ignore transient display query errors
+    }
+  }, 150);
 }
 
 function applyIgnoreMouse(ignore) {
@@ -1815,6 +1970,30 @@ function setupTray() {
           },
         },
         {
+          label: "نمایش و آوردن آوا فلو به بالا",
+          click: () => {
+            writeSettings({ manualPaused: false });
+            currentHiddenByApp = "";
+            currentHiddenByFullscreen = false;
+            revealOverlayNow(true);
+            notifyRulesStatus();
+            rebuildMenu();
+          },
+        },
+        {
+          label: "سنجاق / نمایش دائم بالای صفحه",
+          type: "checkbox",
+          checked: currentPinned,
+          click: (item) => {
+            currentPinned = Boolean(item.checked);
+            if (currentPinned) {
+              writeSettings({ manualPaused: false });
+              revealOverlayNow(true);
+            }
+            rebuildMenu();
+          },
+        },
+        {
           label: "حالت بازی / مخفی موقت (Pause)",
           type: "checkbox",
           checked: manualPaused,
@@ -1832,7 +2011,7 @@ function setupTray() {
             if (mainWindow.isVisible()) mainWindow.hide();
             else {
               writeSettings({ manualPaused: false });
-              mainWindow.showInactive();
+              revealOverlayNow(true);
             }
             rebuildMenu();
           },
@@ -1868,10 +2047,9 @@ function setupTray() {
     rebuildTrayMenuFn = rebuildMenu;
     rebuildMenu();
     tray.on("click", () => {
-      if (mainWindow) {
-        if (!mainWindow.isVisible()) mainWindow.showInactive();
-        mainWindow.webContents.send("hotkey:toggle-record");
-      }
+      writeSettings({ manualPaused: false });
+      revealOverlayNow(true);
+      rebuildMenu();
     });
   } catch (err) {
     console.warn("Tray unavailable:", err);
@@ -1881,6 +2059,39 @@ function setupTray() {
 function registerIpcHandlers() {
   ipcMain.on("overlay:ignore-mouse", (_event, ignore) => {
     applyIgnoreMouse(ignore);
+  });
+
+  ipcMain.on("overlay:set-pinned", (_event, pinned) => {
+    currentPinned = Boolean(pinned);
+    if (currentPinned) {
+      revealOverlayNow(false);
+    }
+    if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
+  });
+
+  ipcMain.on("overlay:set-focusable", (_event, focusable) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      const next = Boolean(focusable);
+      if (typeof mainWindow.setFocusable === "function") {
+        mainWindow.setFocusable(next);
+      }
+      if (!next && mainWindow.isFocused()) {
+        mainWindow.blur();
+      }
+    } catch {
+      // ignore
+    }
+  });
+
+  ipcMain.handle("system:copy-text", async (_event, text) => {
+    try {
+      const value = String(text ?? "");
+      clipboard.writeText(value);
+      return { ok: clipboard.readText() === value || value.length === 0 };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
   });
 
   ipcMain.handle("system:open-mic-settings", async () => {
@@ -1943,6 +2154,11 @@ function registerIpcHandlers() {
   ipcMain.handle("models:set-active-model", async (_event, filePath) => {
     try {
       const clean = path.resolve(String(filePath || "").trim());
+      const ext = path.extname(clean).toLowerCase();
+      const allowedExt = [".bin", ".gguf", ".onnx", ".pth", ".safetensors"];
+      if (!allowedExt.includes(ext)) {
+        return { ok: false, error: "پسوند فایل مدل مجاز نیست." };
+      }
       if (!clean || !fs.existsSync(clean) || !fs.statSync(clean).isFile()) {
         return { ok: false, error: "فایل مدل در این مسیر یافت نشد." };
       }
@@ -2087,8 +2303,13 @@ function registerIpcHandlers() {
   ipcMain.handle("models:delete-file", async (_event, filePath) => {
     try {
       const clean = path.resolve(String(filePath || ""));
+      const { modelsDir, ttsModelsDir } = getDirs();
+      if (!isPathInsideDir(clean, modelsDir) && !isPathInsideDir(clean, ttsModelsDir)) {
+        return { ok: false, error: "حذف فایل فقط داخل پوشه مدل‌های آوا فلو مجاز است." };
+      }
       if (!clean || !fs.existsSync(clean)) return { ok: false, error: "فایل یافت نشد." };
       const st = fs.statSync(clean);
+      if (!st.isFile()) return { ok: false, error: "مسیر انتخاب‌شده فایل نیست." };
       const freedMB = Math.round((st.size / (1024 * 1024)) * 100) / 100;
       fs.unlinkSync(clean);
       if (readSettings().modelPath === clean) writeSettings({ modelPath: "" });
@@ -2171,7 +2392,14 @@ function registerIpcHandlers() {
   ipcMain.handle("models:verify-sha256", async (_event, filePath) => {
     try {
       const clean = path.resolve(String(filePath || ""));
-      if (!clean || !fs.existsSync(clean)) return { ok: false, error: "فایل یافت نشد." };
+      const { installDir } = getDirs();
+      const savedModel = readSettings().modelPath ? path.resolve(String(readSettings().modelPath)) : "";
+      if (!isPathInsideDir(clean, installDir) && clean !== savedModel) {
+        return { ok: false, error: "بررسی فایل فقط برای مدل‌های آوا فلو مجاز است." };
+      }
+      if (!clean || !fs.existsSync(clean) || !fs.statSync(clean).isFile()) {
+        return { ok: false, error: "فایل یافت نشد." };
+      }
       const sha256 = await computeFileSha256(clean);
       return { ok: true, sha256 };
     } catch (err) {
@@ -2303,8 +2531,8 @@ function registerIpcHandlers() {
           mode: useUnicode ? "unicode" : "paste",
         });
 
-        // If paste succeeded and clipboard restoration is enabled, wait long enough for Word/Electron/Chrome async paste
-        if (restoreClipboard && clipOk && !useUnicode) {
+        // Restore previous clipboard ONLY when paste actually succeeded (keep text safely in clipboard on failure!)
+        if (restoreClipboard && clipOk && !useUnicode && result.ok) {
           setTimeout(() => {
             try {
               if (clipboard.readText() === finalText) {
@@ -2317,7 +2545,7 @@ function registerIpcHandlers() {
             } catch {
               // ignore clipboard restore race
             }
-          }, 720);
+          }, 820);
         }
 
         if (result.uipiBlocked) {
@@ -2589,12 +2817,14 @@ function buildWin32WorkerScript() {
     "      }",
     "      if (sent == 0) {",
     "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 0, UIntPtr.Zero);",
-    "        Thread.Sleep(15);",
+    "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 0, UIntPtr.Zero);",
+    "        Thread.Sleep(18);",
     "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 0, UIntPtr.Zero);",
-    "        Thread.Sleep(15);",
+    "        Thread.Sleep(18);",
     "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 2, UIntPtr.Zero);",
+    "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 2, UIntPtr.Zero);",
     "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 2, UIntPtr.Zero);",
-    "        sent = 4; usedMethod = \\"win32-keybd-fallback\\";",
+    "        sent = isWinTerm ? 6 : 4; usedMethod = \\"win32-keybd-fallback\\";",
     "      }",
     "    }",
     "    return \\"OK|\\" + proc + \\"|\\" + title + \\"|\\" + sent + \\"|\\" + usedMethod + \\"|\\" + cbSize;",
@@ -2669,6 +2899,12 @@ function ensureWin32Worker() {
       }
     });
 
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      const msg = String(chunk || "").trim();
+      if (msg) logEvent("warn", "Win32 worker stderr: " + msg.slice(0, 220));
+    });
+
     child.on("exit", () => {
       if (win32Worker === child) {
         win32Worker = null;
@@ -2690,25 +2926,46 @@ function ensureWin32Worker() {
   }
 }
 
+function waitForWin32Ready(timeoutMs = 7000) {
+  if (win32WorkerReady) return Promise.resolve(true);
+  ensureWin32Worker();
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = setInterval(() => {
+      if (win32WorkerReady) {
+        clearInterval(tick);
+        resolve(true);
+      } else if (!win32Worker || Date.now() - started >= timeoutMs) {
+        clearInterval(tick);
+        resolve(false);
+      }
+    }, 80);
+  });
+}
+
 function sendWin32Command(payload, timeoutMs = 4500) {
   return new Promise((resolve) => {
-    const child = ensureWin32Worker();
-    if (!child || !child.stdin || child.stdin.destroyed) {
-      return resolve({ ok: false, error: "Win32 worker unavailable" });
-    }
-    const id = String(++win32ReqSeq);
-    const timer = setTimeout(() => {
-      win32Pending.delete(id);
-      resolve({ ok: false, error: "Win32 worker timeout" });
-    }, timeoutMs);
-    win32Pending.set(id, { resolve, timer });
-    try {
-      child.stdin.write(JSON.stringify({ ...payload, id }) + "\\n", "utf8");
-    } catch (err) {
-      win32Pending.delete(id);
-      clearTimeout(timer);
-      resolve({ ok: false, error: String(err?.message || err) });
-    }
+    const run = async () => {
+      const ready = await waitForWin32Ready(7000);
+      const child = ensureWin32Worker();
+      if (!ready || !child || !child.stdin || child.stdin.destroyed) {
+        return resolve({ ok: false, error: "موتور تزریق ویندوز آماده نیست (متن در کلیپ‌بورد کپی شد)." });
+      }
+      const id = String(++win32ReqSeq);
+      const timer = setTimeout(() => {
+        win32Pending.delete(id);
+        resolve({ ok: false, error: "مهلت تزریق تمام شد (متن در کلیپ‌بورد کپی شد)." });
+      }, timeoutMs);
+      win32Pending.set(id, { resolve, timer });
+      try {
+        child.stdin.write(JSON.stringify({ ...payload, id }) + "\\n", "utf8");
+      } catch (err) {
+        win32Pending.delete(id);
+        clearTimeout(timer);
+        resolve({ ok: false, error: String(err?.message || err) });
+      }
+    };
+    run();
   });
 }
 
@@ -3226,6 +3483,7 @@ app.whenReady().then(async () => {
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopIgnoreMouseWatchdog();
+  stopOverlayWatchdog();
   if (rulesWatchTimer) {
     clearInterval(rulesWatchTimer);
     rulesWatchTimer = null;
@@ -3450,15 +3708,12 @@ jobs:
           }
         shell: pwsh
 
-      - name: Upload installer artifacts
+      - name: Upload Windows installer (.exe only)
         uses: actions/upload-artifact@v4
         with:
-          name: AvaFlow-Windows-Installer
+          name: AvaFlow-Setup
           if-no-files-found: error
-          path: |
-            dist-exe/AvaFlow-Setup.exe
-            dist-exe/latest.yml
-            dist-exe/*.blockmap
+          path: dist-exe/AvaFlow-Setup.exe
 `;
 
 function readOptionalPublicFile(relName: string): Buffer | null {

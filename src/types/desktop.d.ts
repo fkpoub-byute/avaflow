@@ -100,6 +100,11 @@ export interface DesktopNetworkStatus {
 export interface AvaFlowDesktopBridge {
   isDesktop: true;
   setIgnoreMouseEvents: (ignore: boolean) => void;
+  setPinned?: (pinned: boolean) => void;
+  setFocusable?: (focusable: boolean) => void;
+  onTopEdgeHover?: (cb: () => void) => () => void;
+  onShowIsland?: (cb: () => void) => () => void;
+  copyText?: (text: string) => Promise<{ ok: boolean; error?: string }>;
   openMicSettings: () => Promise<void>;
   getSystemInfo: () => Promise<DesktopSystemInfo>;
   getInstallDir: () => Promise<string>;

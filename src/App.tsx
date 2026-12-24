@@ -41,6 +41,7 @@ import {
   MAX_AUDIO_FILE_SIZE_MB,
   validateAudioFile,
 } from "./utils/audioValidation";
+import { copyToClipboard } from "./utils/clipboard";
 import { getJalaliCalendarState } from "./utils/jalaliCalendar";
 import { applyVoicePunctuation, cleanTranscriptText } from "./utils/persianText";
 import { playEmotionSound, playSound, type SoundSettings } from "./utils/sounds";
@@ -51,6 +52,7 @@ const STORAGE_KEYS = {
   history: "ava_island_history_v1",
   models: "ava_island_registered_models_v1",
   usage: "ava_island_usage_v1",
+  pinned: "ava_island_pinned_v1",
 };
 
 const EMPTY_USAGE: TokenUsageStats = {
@@ -214,7 +216,17 @@ export default function App() {
   );
 
   const [expanded, setExpanded] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEYS.pinned);
+      if (saved === "true") return true;
+      if (saved === "false") return false;
+      // Default pinned (always visible at top bar) on Windows desktop so it never disappears!
+      return Boolean(window.avaflowDesktop?.isDesktop);
+    } catch {
+      return false;
+    }
+  });
   const [activeTab, setActiveTab] = useState<IslandTab>("studio");
   const [isHoveringIsland, setIsHoveringIsland] = useState(false);
 
@@ -359,7 +371,6 @@ export default function App() {
     }
     if (isDesktopOverlay) {
       root.classList.add("desktop-overlay");
-      setAppearance((prev) => (prev.autoHideTop ? prev : { ...prev, autoHideTop: true }));
     } else {
       root.classList.remove("desktop-overlay");
     }
@@ -803,9 +814,11 @@ export default function App() {
               notify(res.error);
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            copyToClipboard(clean).catch(() => {});
+          });
       } else if (engineConfig.autoCopyToClipboard) {
-        navigator.clipboard.writeText(clean).catch(() => {});
+        copyToClipboard(clean).catch(() => {});
       }
 
       playEmotionSound("excited", soundSettings);
@@ -1168,6 +1181,22 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
+
+  // Persist & sync pinned (always-visible) state to Electron main process
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.pinned, String(pinned));
+    } catch {
+      // ignore storage errors
+    }
+    window.avaflowDesktop?.setPinned?.(pinned);
+  }, [pinned]);
+
+  // Keep overlay non-focusable when collapsed so clicking Mic NEVER steals focus from Chrome URL bar / Word / Notepad!
+  useEffect(() => {
+    const needsKeyboardFocus = expanded || onboardingOpen || paletteOpen;
+    window.avaflowDesktop?.setFocusable?.(needsKeyboardFocus);
+  }, [expanded, onboardingOpen, paletteOpen]);
 
   // Keep transparent overlay click-through except when interacting with Island or open modals
   useEffect(() => {
@@ -1545,7 +1574,18 @@ export default function App() {
           if (open) setShowQuickResult(false);
         }}
         pinned={pinned}
-        onTogglePin={() => setPinned((p) => !p)}
+        onTogglePin={() => {
+          setPinned((prev) => {
+            const next = !prev;
+            if (next) {
+              setAppearance((a) => (a.autoHideTop ? { ...a, autoHideTop: false } : a));
+              notify("آوا فلو در بالای صفحه ثابت (سنجاق) شد");
+            } else {
+              notify("سنجاق آوا فلو برداشته شد");
+            }
+            return next;
+          });
+        }}
         activeTab={activeTab}
         onTabChange={(tab) => {
           playSound("click", soundSettings);

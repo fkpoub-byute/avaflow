@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { AppearanceConfig, EngineConfig, HardwareProfile } from "../../types/app";
+import { copyToClipboard } from "../../utils/clipboard";
 import {
   APP_VERSION,
   GITHUB_REPO_URL,
@@ -65,10 +66,14 @@ export function InfoTab({
         lastError,
         userNote,
       });
-      await navigator.clipboard.writeText(report);
-      setCopiedReport(true);
-      onNotify("گزارش فنی (بدون کلید API و متن صوتی) کپی شد");
-      window.setTimeout(() => setCopiedReport(false), 1800);
+      const ok = await copyToClipboard(report);
+      if (ok) {
+        setCopiedReport(true);
+        onNotify("گزارش فنی (بدون کلید API و متن صوتی) کپی شد");
+        window.setTimeout(() => setCopiedReport(false), 1800);
+      } else {
+        onNotify("خطا در کپی گزارش فنی");
+      }
     } catch {
       onNotify("خطا در کپی گزارش فنی");
     } finally {

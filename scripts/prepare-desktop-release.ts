@@ -70,22 +70,26 @@ function main() {
 
   copyRendererFiles(DIST_DIR, RENDERER_DIR);
 
-  // Also package the ready-to-run ZIP alongside the installer
-  const zipEntries: Array<{ name: string; data: Buffer }> = [];
-  const walk = (dir: string, prefix = "") => {
-    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, d.name);
-      const rel = prefix ? `${prefix}/${d.name}` : d.name;
-      if (d.isDirectory()) walk(full, rel);
-      else if (d.isFile()) zipEntries.push({ name: rel, data: fs.readFileSync(full) });
-    }
-  };
-  walk(OUT_DIR);
-  fs.mkdirSync(path.dirname(ZIP_OUT), { recursive: true });
-  fs.writeFileSync(ZIP_OUT, createZipBuffer(zipEntries));
+  // Only generate the standalone ZIP when explicitly requested (CI only ships AvaFlow-Setup.exe)
+  let fileCount = packageEntries.length;
+  if (process.env.CREATE_ZIP === "1") {
+    const zipEntries: Array<{ name: string; data: Buffer }> = [];
+    const walk = (dir: string, prefix = "") => {
+      for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, d.name);
+        const rel = prefix ? `${prefix}/${d.name}` : d.name;
+        if (d.isDirectory()) walk(full, rel);
+        else if (d.isFile()) zipEntries.push({ name: rel, data: fs.readFileSync(full) });
+      }
+    };
+    walk(OUT_DIR);
+    fileCount = zipEntries.length;
+    fs.mkdirSync(path.dirname(ZIP_OUT), { recursive: true });
+    fs.writeFileSync(ZIP_OUT, createZipBuffer(zipEntries));
+  }
 
   console.log(
-    `Prepared release-staging (files=${zipEntries.length}, version=${versionOverride || "default"}, zip=${ZIP_OUT})`,
+    `Prepared release-staging (files=${fileCount}, version=${versionOverride || "default"})`,
   );
 }
 

@@ -14,6 +14,7 @@ import {
   MonitorDown,
   Palette,
   Pin,
+  Send,
   Settings2,
   ShieldCheck,
   Square,
@@ -38,6 +39,7 @@ import {
   type TranscriptEntry,
   type TransformTask,
 } from "../types/app";
+import { copyToClipboard } from "../utils/clipboard";
 import { getActiveEngineBadge } from "../utils/customProvider";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { CommandPalette, type CommandItem } from "./CommandPalette";
@@ -487,6 +489,32 @@ export function DynamicIsland(props: DynamicIslandProps) {
     };
   }, [hovered, revealed, draggingTop, dwellActive, expanded, isTucked, isRetractable, appearance.hoverCloseDelayMs]);
 
+  // Listen to native Windows top-edge hover & tray restore events from Electron main process
+  useEffect(() => {
+    const bridge = window.avaflowDesktop;
+    if (!bridge) return;
+    const revealNow = () => {
+      if (leaveTimerRef.current) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+      if (openTimerRef.current) {
+        window.clearTimeout(openTimerRef.current);
+        openTimerRef.current = null;
+      }
+      setDwellActive(false);
+      setRevealed(true);
+      setHovered(true);
+      onHoverChangeRef.current(true);
+    };
+    const offHover = bridge.onTopEdgeHover?.(revealNow);
+    const offShow = bridge.onShowIsland?.(revealNow);
+    return () => {
+      offHover?.();
+      offShow?.();
+    };
+  }, []);
+
   // Live compact Persian clock rendered only while expanded (zero idle wakeups)
   useEffect(() => {
     if (!expanded) return;
@@ -556,9 +584,33 @@ export function DynamicIsland(props: DynamicIslandProps) {
 
   const handleQuickCopy = async () => {
     if (!currentText.trim()) return;
-    await navigator.clipboard.writeText(currentText);
-    setQuickCopied(true);
-    window.setTimeout(() => setQuickCopied(false), 1500);
+    const ok = await copyToClipboard(currentText);
+    if (ok) {
+      setQuickCopied(true);
+      props.onNotify("متن در کلیپ‌بورد کپی شد");
+      window.setTimeout(() => setQuickCopied(false), 1500);
+    } else {
+      props.onNotify("کپی خودکار انجام نشد؛ پنجره را باز کنید و Ctrl+C بزنید");
+    }
+  };
+
+  const handleQuickInject = async () => {
+    if (!currentText.trim()) return;
+    const bridge = window.avaflowDesktop;
+    if (!bridge?.typeTextIntoActiveApp) {
+      await handleQuickCopy();
+      return;
+    }
+    const res = await bridge.typeTextIntoActiveApp(currentText, {
+      restoreClipboard: appearance.autoTypeRestoreClipboard ?? true,
+      trailingSpace: appearance.autoTypeTrailingSpace ?? true,
+    });
+    if (res?.ok) {
+      const target = res.targetProcess || res.targetTitle || "";
+      props.onNotify(target ? `متن در «${target}» تزریق شد` : "متن در برنامه فعال تزریق شد");
+    } else {
+      props.onNotify(res?.error || "متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید)");
+    }
   };
 
   const handleDragPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -719,18 +771,18 @@ export function DynamicIsland(props: DynamicIslandProps) {
           }
           className={`pointer-events-auto fixed z-50 flex justify-center cursor-pointer transition-opacity duration-200 ${
             appearance.position === "bottom-center"
-              ? "left-1/2 -translate-x-1/2 bottom-0 items-end h-5 w-36 pb-1"
-              : "top-0 items-start h-5 w-36 pt-1"
+              ? "left-1/2 -translate-x-1/2 bottom-0 items-end h-7 w-48 pb-1"
+              : "top-0 items-start h-7 w-48 pt-1"
           }`}
         >
-          <div className="relative h-1.5 w-24 overflow-hidden rounded-full border border-white/15 bg-[#06070A]/90 shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
+          <div className="relative flex h-2.5 w-36 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-[#06070A]/92 shadow-[0_4px_16px_rgba(0,0,0,0.6)]">
             <div
-              className="h-full rounded-full transition-all ease-out"
+              className="h-1 rounded-full transition-all ease-out"
               style={{
                 backgroundColor: accent,
-                width: dwellActive ? "100%" : "30%",
-                marginInline: "auto",
-                opacity: dwellActive ? 1 : 0.65,
+                width: dwellActive ? "92%" : "44%",
+                opacity: dwellActive ? 1 : 0.9,
+                boxShadow: `0 0 10px ${accent}`,
                 transitionDuration: dwellActive
                   ? `${Math.max(120, appearance.hoverOpenDelayMs)}ms`
                   : "180ms",
@@ -1152,6 +1204,17 @@ export function DynamicIsland(props: DynamicIslandProps) {
 
               {showQuickResult && !expanded && !isRecording && !isProcessing && (
                 <div className="flex items-center gap-1">
+                  {typeof window !== "undefined" && window.avaflowDesktop?.typeTextIntoActiveApp && (
+                    <button
+                      type="button"
+                      onClick={handleQuickInject}
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-400 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-300 cursor-pointer whitespace-nowrap"
+                      title="تزریق مستقیم به آخرین برنامه یا نوار آدرس مرورگر"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>تزریق</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleQuickCopy}

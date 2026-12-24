@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowUpLeft, Check, Copy, Download, Pin, Search, Trash2, Upload } from "lucide-react";
 import type { TranscriptEntry } from "../../types/app";
+import { copyToClipboard } from "../../utils/clipboard";
 import { downloadTextFile, formatAsSrt } from "../../utils/customProvider";
 
 interface HistoryTabProps {
@@ -60,10 +61,14 @@ export function HistoryTab({
   }, [entries, query, filter]);
 
   const handleCopy = async (e: TranscriptEntry) => {
-    await navigator.clipboard.writeText(e.text);
-    setCopiedId(e.id);
-    onNotify("متن در کلیپ‌بورد کپی شد");
-    window.setTimeout(() => setCopiedId(null), 1400);
+    const ok = await copyToClipboard(e.text);
+    if (ok) {
+      setCopiedId(e.id);
+      onNotify("متن در کلیپ‌بورد کپی شد");
+      window.setTimeout(() => setCopiedId(null), 1400);
+    } else {
+      onNotify("خطا در کپی متن");
+    }
   };
 
   const handleExportAll = () => {

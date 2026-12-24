@@ -13,6 +13,14 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "microphone=(self)");
+  next();
+});
+
 // Allow larger payloads for audio clips (base64 up to ~35MB) and form-based file downloads
 app.use(express.json({ limit: "40mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10mb" }));
@@ -242,6 +250,9 @@ app.get("/api/export/windows-package", async (_req, res) => {
 app.post("/api/export/text", (req, res) => {
   try {
     const content = typeof req.body?.content === "string" ? req.body.content : "";
+    if (content.length > 5 * 1024 * 1024) {
+      return res.status(413).json({ error: "حجم فایل خروجی بیشتر از حد مجاز (۵ مگابایت) است." });
+    }
     const rawName = typeof req.body?.filename === "string" ? req.body.filename : "ava-output.txt";
     const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "ava-output.txt";
     const rawMime = typeof req.body?.mime === "string" ? req.body.mime : "text/plain;charset=utf-8";
@@ -309,20 +320,30 @@ function isBlockedPrivateHost(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (
       host === "localhost" ||
       host === "127.0.0.1" ||
       host === "::1" ||
+      host === "::" ||
       host === "0.0.0.0" ||
       host.endsWith(".local") ||
-      host.endsWith(".internal")
+      host.endsWith(".internal") ||
+      host.endsWith(".localhost")
     ) {
       return true;
     }
+    if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
+    if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
+      return true;
+    }
+    if (/^127\./.test(host)) return true;
+    if (/^0\./.test(host)) return true;
     if (/^10\./.test(host)) return true;
     if (/^192\.168\./.test(host)) return true;
     if (/^169\.254\./.test(host)) return true;
+    const m100 = host.match(/^100\.(\d+)\./);
+    if (m100 && Number(m100[1]) >= 64 && Number(m100[1]) <= 127) return true;
     const m172 = host.match(/^172\.(\d+)\./);
     if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
     return false;
@@ -386,15 +407,16 @@ app.post("/api/proxy/request", async (req, res) => {
     const outHeaders: Record<string, string> = {};
     if (headers && typeof headers === "object") {
       for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
-        const lk = k.toLowerCase();
-        if (["host", "content-length", "connection"].includes(lk)) continue;
+        const cleanKey = k.replace(/[\r\n:]/g, "").trim();
+        const lk = cleanKey.toLowerCase();
+        if (!cleanKey || ["host", "content-length", "connection", "cookie"].includes(lk)) continue;
         if (v !== undefined && v !== null) {
-          outHeaders[k] = String(v);
+          outHeaders[cleanKey] = String(v).replace(/[\r\n]/g, "");
         }
       }
     }
     const lowerKeys = new Set(Object.keys(outHeaders).map((k) => k.toLowerCase()));
-    if (!lowerKeys.has("user-agent")) outHeaders["User-Agent"] = "AvaFlow/2.1";
+    if (!lowerKeys.has("user-agent")) outHeaders["User-Agent"] = "AvaFlow/2.2";
     if (!lowerKeys.has("accept")) outHeaders["Accept"] = "application/json, */*";
 
     let fetchBody: BodyInit | undefined;
@@ -413,8 +435,9 @@ app.post("/api/proxy/request", async (req, res) => {
         const form = new FormData();
         const raw = Buffer.from(stripBase64Prefix(bodyBase64), "base64");
         const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+        const safeFileName = String(fileName || "ava-audio.webm").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "ava-audio.webm";
         const blob = new Blob([raw], { type: cleanMime });
-        form.append(String(audioField || "file"), blob, String(fileName || "ava-audio.webm"));
+        form.append(String(audioField || "file").replace(/[\r\n"]/g, ""), blob, safeFileName);
         if (fields && typeof fields === "object") {
           for (const [fk, fv] of Object.entries(fields as Record<string, unknown>)) {
             if (fv !== undefined && fv !== null) {
@@ -434,6 +457,7 @@ app.post("/api/proxy/request", async (req, res) => {
         method: safeMethod,
         headers: outHeaders,
         body: fetchBody,
+        redirect: "error",
         signal: controller.signal,
       });
     } finally {
@@ -616,6 +640,9 @@ app.post("/api/tts", async (req, res) => {
 
     const allowedVoices = ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"];
     const chosenVoice = allowedVoices.includes(voice) ? voice : "Kore";
+    const allowedLanguages = ["fa-IR", "en-US", "ar-SA", "tr-TR", "de-DE", "fr-FR"];
+    const chosenLang =
+      typeof language === "string" && allowedLanguages.includes(language) ? language : "fa-IR";
 
     const interaction = await audioAi.interactions.create({
       model: "gemini-3.8-flash-lite-tts",
@@ -629,7 +656,7 @@ app.post("/api/tts", async (req, res) => {
       generation_config: {
         speech_config: [
           {
-            language: typeof language === "string" && language !== "auto" ? language : "fa-IR",
+            language: chosenLang,
             voice: chosenVoice,
           },
         ],

@@ -27,6 +27,7 @@ import type {
   LocalServerProbe,
   RegisteredLocalModel,
 } from "../../types/app";
+import { copyToClipboard } from "../../utils/clipboard";
 import type { DesktopDownloadStatus, DesktopLocalFile, DesktopSystemInfo } from "../../types/desktop";
 
 interface ModelsTabProps {
@@ -306,9 +307,11 @@ export function ModelsTab({
   };
 
   const copyCommand = async (id: string, cmd: string) => {
-    await navigator.clipboard.writeText(cmd);
-    setCopiedId(id);
-    window.setTimeout(() => setCopiedId(null), 1500);
+    const ok = await copyToClipboard(cmd);
+    if (ok) {
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId(null), 1500);
+    }
   };
 
   const effectiveCpu = sysInfo?.cpuCores ?? hardware.cpuCores;
