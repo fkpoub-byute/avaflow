@@ -1,0 +1,81 @@
+name: Build and Release Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  release:
+    types:
+      - published
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install root dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build web renderer
+        run: npx vite build
+
+      - name: Prepare Electron desktop staging folder
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: npx tsx scripts/prepare-desktop-release.ts
+
+      - name: Install Electron desktop dependencies
+        working-directory: release-staging
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows installer (.exe) and publish on Release/Tag
+        working-directory: release-staging
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
+            Write-Host "CSC_LINK secret not set; building unsigned installer (see CODE_SIGNING_GUIDE_FA.txt)."
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+          } else {
+            Write-Host "CSC_LINK detected; signing installer with SHA-256 certificate."
+          }
+
+          $shouldPublish = ($env:EVENT_NAME -eq "release") -or ($env:REF_NAME -like "refs/tags/v*")
+          if ($shouldPublish) {
+            Write-Host "Publishing AvaFlow-Setup.exe + latest.yml to GitHub Release..."
+            npx electron-builder --win nsis --publish always
+          } else {
+            Write-Host "Building AvaFlow-Setup.exe as Actions artifact (no tag/release publish)."
+            npx electron-builder --win nsis --publish never
+          }
+
+      - name: Upload installer & desktop package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AvaFlow-Windows-Installer
+          if-no-files-found: error
+          path: |
+            release-staging/dist-exe/AvaFlow-Setup.exe
+            release-staging/dist-exe/latest.yml
+            release-staging/dist-exe/*.blockmap
+            release-artifacts/AvaFlow-Windows-Desktop.zip

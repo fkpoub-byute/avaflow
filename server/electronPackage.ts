@@ -3082,8 +3082,14 @@ const GITHUB_WORKFLOW_YML = `name: Build and Release Windows Installer
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
+  release:
+    types:
+      - published
   workflow_dispatch:
 
 permissions:
@@ -3102,13 +3108,15 @@ jobs:
           node-version: "20"
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
-      - name: Build and publish AvaFlow-Setup.exe + latest.yml
+      - name: Build AvaFlow-Setup.exe and publish on Release/Tag
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: \${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: \${{ secrets.CSC_KEY_PASSWORD }}
+          EVENT_NAME: \${{ github.event_name }}
+          REF_NAME: \${{ github.ref }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
             Write-Host "CSC_LINK secret not set; building unsigned installer (see CODE_SIGNING_GUIDE_FA.txt)."
@@ -3116,8 +3124,23 @@ jobs:
           } else {
             Write-Host "CSC_LINK detected; signing installer with SHA-256 certificate."
           }
-          npx electron-builder --win nsis --publish always
+          $shouldPublish = ($env:EVENT_NAME -eq "release") -or ($env:REF_NAME -like "refs/tags/v*")
+          if ($shouldPublish) {
+            npx electron-builder --win nsis --publish always
+          } else {
+            npx electron-builder --win nsis --publish never
+          }
         shell: pwsh
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AvaFlow-Windows-Installer
+          if-no-files-found: error
+          path: |
+            dist-exe/AvaFlow-Setup.exe
+            dist-exe/latest.yml
+            dist-exe/*.blockmap
 `;
 
 function readOptionalPublicFile(relName: string): Buffer | null {
