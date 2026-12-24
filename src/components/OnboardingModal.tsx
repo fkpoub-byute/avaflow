@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -44,6 +44,21 @@ export function OnboardingModal({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [micStatus, setMicStatus] = useState<"idle" | "ok" | "err">("idle");
 
+  useEffect(() => {
+    if (!open) return;
+    window.avaflowDesktop?.setIgnoreMouseEvents?.(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onAppearanceChange({ onboardingDone: true });
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onAppearanceChange, onClose]);
+
   if (!open) return null;
 
   const jalali = getJalaliCalendarState();
@@ -67,10 +82,14 @@ export function OnboardingModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 pointer-events-auto"
+      onMouseEnter={() => window.avaflowDesktop?.setIgnoreMouseEvents?.(false)}
+      onMouseMove={() => window.avaflowDesktop?.setIgnoreMouseEvents?.(false)}
+    >
       <div
         dir="rtl"
-        className="w-full max-w-lg rounded-3xl border border-white/[0.14] bg-[#0B0D12]/95 shadow-2xl overflow-hidden animate-panel-in"
+        className="w-full max-w-lg rounded-3xl border border-white/[0.14] bg-[#0B0D12]/95 shadow-2xl overflow-hidden animate-panel-in pointer-events-auto"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">

@@ -797,7 +797,8 @@ export default function App() {
           })
           .then((res) => {
             if (res?.ok) {
-              notify("متن در برنامه فعال تایپ شد");
+              const target = res.targetProcess || res.targetTitle || "";
+              notify(target ? `متن در «${target}» تایپ شد` : "متن در برنامه فعال تایپ شد");
             } else if (res?.error) {
               notify(res.error);
             }
@@ -1168,16 +1169,34 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Keep transparent overlay click-through except when interacting with Island
+  // Keep transparent overlay click-through except when interacting with Island or open modals
   useEffect(() => {
     const bridge = window.avaflowDesktop;
     if (!bridge) return;
-    if (expanded || isHoveringIsland || isRecording || isProcessing || showQuickResult || dragActive) {
+    if (
+      expanded ||
+      isHoveringIsland ||
+      isRecording ||
+      isProcessing ||
+      showQuickResult ||
+      dragActive ||
+      onboardingOpen ||
+      paletteOpen
+    ) {
       bridge.setIgnoreMouseEvents(false);
     } else {
       bridge.setIgnoreMouseEvents(true);
     }
-  }, [expanded, isHoveringIsland, isRecording, isProcessing, showQuickResult, dragActive]);
+  }, [
+    expanded,
+    isHoveringIsland,
+    isRecording,
+    isProcessing,
+    showQuickResult,
+    dragActive,
+    onboardingOpen,
+    paletteOpen,
+  ]);
 
   // Extra safety: never leave overlay click-blocking or drag backdrop stuck on blur/dragend/unmount
   useEffect(() => {

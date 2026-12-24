@@ -147,8 +147,16 @@ export interface AvaFlowDesktopBridge {
   setStartAtLogin: (enabled: boolean) => Promise<{ ok: boolean; enabled?: boolean; error?: string } | void>;
   typeTextIntoActiveApp?: (
     text: string,
-    options?: { restoreClipboard?: boolean; trailingSpace?: boolean },
-  ) => Promise<{ ok: boolean; method?: string; targetTitle?: string; error?: string }>;
+    options?: { restoreClipboard?: boolean; trailingSpace?: boolean; mode?: "auto" | "paste" | "unicode" },
+  ) => Promise<{
+    ok: boolean;
+    method?: string;
+    targetTitle?: string;
+    targetProcess?: string;
+    sentCount?: number;
+    uipiBlocked?: boolean;
+    error?: string;
+  }>;
   rememberForegroundWindow?: () => Promise<void>;
   getRulesConfig?: () => Promise<{
     excludedApps: string[];

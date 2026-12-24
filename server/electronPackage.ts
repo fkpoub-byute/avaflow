@@ -2251,7 +2251,7 @@ function registerIpcHandlers() {
     logEvent(payload?.level || "info", payload?.message || "");
   });
 
-  // ===== Reliable Win32 Auto-Injection (HWND Restore + Modifier Release + SendInput Ctrl+V) =====
+  // ===== Commercial-Grade Win32 Auto-Injection (Persistent Worker + 40-byte INPUT Union + AttachThreadInput + App-Aware Paste + Unicode Fallback) =====
   ipcMain.handle("system:remember-foreground", async () => {
     await rememberForegroundWindowWin32();
   });
@@ -2261,10 +2261,26 @@ function registerIpcHandlers() {
       const rawText = String(payload?.text || "");
       if (!rawText.trim()) return { ok: false, error: "متنی برای تایپ وجود ندارد." };
       const restoreClipboard = payload?.restoreClipboard !== false;
+      const requestedMode = String(payload?.mode || "auto");
       const finalText = payload?.trailingSpace ? rawText.trimEnd() + " " : rawText;
 
-      const prevClipboard = restoreClipboard ? clipboard.readText() : "";
-      clipboard.writeText(finalText);
+      // Capture BOTH previous text and image so user clipboard is never destroyed
+      let prevText = "";
+      let prevImage = null;
+      let hadImage = false;
+      if (restoreClipboard) {
+        try {
+          const img = clipboard.readImage();
+          if (img && !img.isEmpty()) {
+            prevImage = img;
+            hadImage = true;
+          } else {
+            prevText = clipboard.readText();
+          }
+        } catch {
+          prevText = "";
+        }
+      }
 
       // Ensure our transparent overlay never keeps focus
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
@@ -2272,25 +2288,69 @@ function registerIpcHandlers() {
       }
 
       if (process.platform === "win32") {
-        const result = await pasteIntoTargetWindowWin32(lastExternalHwnd);
-        if (restoreClipboard) {
+        let clipOk = false;
+        try {
+          clipboard.writeText(finalText);
+          clipOk = clipboard.readText() === finalText;
+        } catch {
+          clipOk = false;
+        }
+
+        const useUnicode = requestedMode === "unicode" || (!clipOk && finalText.length <= 400);
+        const result = await injectTextWin32({
+          targetHwnd: lastExternalHwnd,
+          text: finalText,
+          mode: useUnicode ? "unicode" : "paste",
+        });
+
+        // If paste succeeded and clipboard restoration is enabled, wait long enough for Word/Electron/Chrome async paste
+        if (restoreClipboard && clipOk && !useUnicode) {
           setTimeout(() => {
             try {
               if (clipboard.readText() === finalText) {
-                clipboard.writeText(prevClipboard);
+                if (hadImage && prevImage) {
+                  clipboard.writeImage(prevImage);
+                } else {
+                  clipboard.writeText(prevText);
+                }
               }
             } catch {
               // ignore clipboard restore race
             }
-          }, 550);
+          }, 720);
         }
+
+        if (result.uipiBlocked) {
+          // Keep text in clipboard so user can manually Ctrl+V into the elevated window
+          logEvent("warn", "UIPI blocked injection into elevated window: " + (result.targetProcess || result.targetTitle || ""));
+          return {
+            ok: false,
+            uipiBlocked: true,
+            targetTitle: result.targetTitle || lastExternalTitle || "",
+            targetProcess: result.targetProcess || "",
+            error: "پنجره مقصد با دسترسی Administrator باز است؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
+          };
+        }
+
+        if (!result.ok) {
+          return {
+            ok: false,
+            targetTitle: result.targetTitle || lastExternalTitle || "",
+            targetProcess: result.targetProcess || "",
+            error: result.error || "تزریق خودکار انجام نشد؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
+          };
+        }
+
         return {
           ok: true,
-          method: "win32-sendinput",
+          method: result.method || "win32-sendinput",
           targetTitle: result.targetTitle || lastExternalTitle || "",
+          targetProcess: result.targetProcess || "",
+          sentCount: Number(result.sentCount || 0),
         };
       }
 
+      clipboard.writeText(finalText);
       return { ok: true, method: "clipboard-only" };
     } catch (err) {
       const msg = String(err?.message || err);
@@ -2347,101 +2407,355 @@ function registerIpcHandlers() {
   ipcMain.on("app:quit", () => app.quit());
 }
 
-// ===== Win32 Foreground HWND Memory & SendInput Ctrl+V =====
+// ===== Persistent Low-Latency Win32 Injector Worker =====
 let lastExternalHwnd = 0;
 let lastExternalTitle = "";
+let win32Worker = null;
+let win32WorkerReady = false;
+let win32WorkerBuf = "";
+let win32ReqSeq = 0;
+const win32Pending = new Map();
 
-function rememberForegroundWindowWin32() {
-  return new Promise((resolve) => {
-    if (process.platform !== "win32") return resolve(null);
-    const ps = [
-      "Add-Type -TypeDefinition @'",
-      "using System; using System.Text; using System.Runtime.InteropServices;",
-      "public class AvaFg {",
-      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
-      "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);",
-      "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);",
-      "}",
-      "'@",
-      "$h=[AvaFg]::GetForegroundWindow()",
-      "$p=0; [void][AvaFg]::GetWindowThreadProcessId($h, [ref]$p)",
-      "$sb=New-Object System.Text.StringBuilder 256; [void][AvaFg]::GetWindowText($h,$sb,256)",
-      "Write-Output ($h.ToInt64().ToString() + '|' + $p + '|' + $sb.ToString())",
-    ].join("\\n");
-    execFile(
+function stopWin32Worker() {
+  if (win32Worker) {
+    try {
+      win32Worker.stdin.end();
+      win32Worker.kill();
+    } catch {
+      // ignore
+    }
+    win32Worker = null;
+  }
+  win32WorkerReady = false;
+  win32WorkerBuf = "";
+  for (const [, pending] of win32Pending) {
+    clearTimeout(pending.timer);
+    pending.resolve({ ok: false, error: "worker stopped" });
+  }
+  win32Pending.clear();
+}
+
+function buildWin32WorkerScript() {
+  return [
+    "[Console]::InputEncoding = [System.Text.Encoding]::UTF8",
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -TypeDefinition @'",
+    "using System;",
+    "using System.Text;",
+    "using System.Threading;",
+    "using System.Diagnostics;",
+    "using System.Collections.Generic;",
+    "using System.Runtime.InteropServices;",
+    "public class AvaInjector {",
+    "  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL; public ushort wParamH; }",
+    "  [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }",
+    "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool BringWindowToTop(IntPtr hWnd);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool IsWindow(IntPtr hWnd);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool IsIconic(IntPtr hWnd);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);",
+    "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);",
+    "  [DllImport(\\"kernel32.dll\\")] public static extern uint GetCurrentThreadId();",
+    "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);",
+    "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);",
+    "  [DllImport(\\"user32.dll\\")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);",
+    "  [DllImport(\\"user32.dll\\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);",
+    "  [DllImport(\\"user32.dll\\", SetLastError=true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);",
+    "  [DllImport(\\"kernel32.dll\\", SetLastError=true)] public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);",
+    "  [DllImport(\\"kernel32.dll\\")] public static extern bool CloseHandle(IntPtr hObject);",
+    "  [DllImport(\\"advapi32.dll\\", SetLastError=true)] public static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);",
+    "  [DllImport(\\"advapi32.dll\\", SetLastError=true)] public static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, out int TokenInformation, int TokenInformationLength, out int ReturnLength);",
+    "  const uint KEYEVENTF_KEYUP = 0x0002;",
+    "  const uint KEYEVENTF_UNICODE = 0x0004;",
+    "  const int SW_RESTORE = 9;",
+    "  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;",
+    "  const uint TOKEN_QUERY = 0x0008;",
+    "  static bool IsShellClass(string cls) { return cls == \\"Progman\\" || cls == \\"WorkerW\\" || cls == \\"Shell_TrayWnd\\" || cls == \\"Shell_SecondaryTrayWnd\\"; }",
+    "  static string GetCls(IntPtr h) { StringBuilder sb = new StringBuilder(128); GetClassName(h, sb, 128); return sb.ToString(); }",
+    "  static string GetTitle(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }",
+    "  static string GetProcName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return \\"\\"; } }",
+    "  static bool IsProcessElevated(uint pid) {",
+    "    IntPtr hProc = IntPtr.Zero; IntPtr hTok = IntPtr.Zero;",
+    "    try {",
+    "      hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);",
+    "      if (hProc == IntPtr.Zero) return true;",
+    "      if (!OpenProcessToken(hProc, TOKEN_QUERY, out hTok)) return false;",
+    "      int elev = 0; int retLen = 0;",
+    "      if (!GetTokenInformation(hTok, 20, out elev, 4, out retLen)) return false;",
+    "      return elev != 0;",
+    "    } catch { return false; } finally { if (hTok != IntPtr.Zero) CloseHandle(hTok); if (hProc != IntPtr.Zero) CloseHandle(hProc); }",
+    "  }",
+    "  static INPUT VkInput(ushort vk, bool keyUp) {",
+    "    INPUT inp = new INPUT(); inp.type = 1;",
+    "    inp.U.ki.wVk = vk;",
+    "    inp.U.ki.wScan = (ushort)MapVirtualKey(vk, 0);",
+    "    inp.U.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;",
+    "    return inp;",
+    "  }",
+    "  static INPUT UniInput(ushort ch, bool keyUp) {",
+    "    INPUT inp = new INPUT(); inp.type = 1;",
+    "    inp.U.ki.wVk = 0;",
+    "    inp.U.ki.wScan = ch;",
+    "    inp.U.ki.dwFlags = KEYEVENTF_UNICODE | (keyUp ? KEYEVENTF_KEYUP : 0);",
+    "    return inp;",
+    "  }",
+    "  static void ReleaseMods() {",
+    "    byte[] mods = new byte[] { 0x11, 0xA2, 0xA3, 0x10, 0xA0, 0xA1, 0x12, 0xA4, 0xA5, 0x5B, 0x5C };",
+    "    foreach (byte m in mods) { keybd_event(m, (byte)MapVirtualKey(m, 0), 2, UIntPtr.Zero); }",
+    "  }",
+    "  static bool ForceFocus(IntPtr target) {",
+    "    if (target == IntPtr.Zero || !IsWindow(target)) return false;",
+    "    if (GetForegroundWindow() == target) return true;",
+    "    if (IsIconic(target)) ShowWindow(target, SW_RESTORE);",
+    "    IntPtr curFg = GetForegroundWindow();",
+    "    uint curPid = 0; uint tgtPid = 0;",
+    "    uint myTid = GetCurrentThreadId();",
+    "    uint curFgTid = curFg != IntPtr.Zero ? GetWindowThreadProcessId(curFg, out curPid) : 0;",
+    "    uint tgtTid = GetWindowThreadProcessId(target, out tgtPid);",
+    "    bool att1 = false; bool att2 = false;",
+    "    try {",
+    "      if (curFgTid != 0 && curFgTid != myTid) att1 = AttachThreadInput(myTid, curFgTid, true);",
+    "      if (tgtTid != 0 && tgtTid != myTid && tgtTid != curFgTid) att2 = AttachThreadInput(myTid, tgtTid, true);",
+    "      BringWindowToTop(target);",
+    "      SetForegroundWindow(target);",
+    "      for (int i = 0; i < 18; i++) {",
+    "        if (GetForegroundWindow() == target) return true;",
+    "        Thread.Sleep(20);",
+    "      }",
+    "      return GetForegroundWindow() == target;",
+    "    } finally {",
+    "      if (att1) AttachThreadInput(myTid, curFgTid, false);",
+    "      if (att2) AttachThreadInput(myTid, tgtTid, false);",
+    "    }",
+    "  }",
+    "  public static string Remember(int ownPid) {",
+    "    IntPtr h = GetForegroundWindow();",
+    "    if (h == IntPtr.Zero) return \\"0|0||\\";",
+    "    uint pid = 0; GetWindowThreadProcessId(h, out pid);",
+    "    if (pid == ownPid) return \\"0|0||\\";",
+    "    string cls = GetCls(h);",
+    "    if (IsShellClass(cls)) return \\"0|0||\\";",
+    "    return h.ToInt64().ToString() + \\"|\\" + pid + \\"|\\" + GetProcName(pid) + \\"|\\" + GetTitle(h).Replace((char)13, ' ').Replace((char)10, ' ').Replace('|', ' ');",
+    "  }",
+    "  public static string Inject(long targetHwnd, int ownPid, string mode, string textB64) {",
+    "    IntPtr h = new IntPtr(targetHwnd);",
+    "    IntPtr curFg = GetForegroundWindow();",
+    "    uint curPid = 0; if (curFg != IntPtr.Zero) GetWindowThreadProcessId(curFg, out curPid);",
+    "    if (curFg != IntPtr.Zero && curPid != ownPid && !IsShellClass(GetCls(curFg))) { h = curFg; }",
+    "    else if (targetHwnd <= 0 || !IsWindow(h) || IsShellClass(GetCls(h))) { h = IntPtr.Zero; }",
+    "    if (h == IntPtr.Zero) return \\"ERR|no-target||0|0|0\\";",
+    "    uint tgtPid = 0; GetWindowThreadProcessId(h, out tgtPid);",
+    "    string cls = GetCls(h);",
+    "    string proc = GetProcName(tgtPid);",
+    "    string title = GetTitle(h).Replace((char)13, ' ').Replace((char)10, ' ').Replace('|', ' ');",
+    "    bool selfElev = IsProcessElevated((uint)ownPid);",
+    "    bool tgtElev = IsProcessElevated(tgtPid);",
+    "    if (tgtElev && !selfElev) return \\"UIPI|\\" + proc + \\"|\\" + title + \\"|0|0|\\" + Marshal.SizeOf(typeof(INPUT));",
+    "    ForceFocus(h);",
+    "    ReleaseMods();",
+    "    Thread.Sleep(55);",
+    "    int cbSize = Marshal.SizeOf(typeof(INPUT));",
+    "    uint sent = 0;",
+    "    string usedMethod = \\"win32-sendinput\\";",
+    "    if (mode == \\"unicode\\" && !string.IsNullOrEmpty(textB64)) {",
+    "      string txt = Encoding.UTF8.GetString(Convert.FromBase64String(textB64));",
+    "      List<INPUT> uni = new List<INPUT>(txt.Length * 2);",
+    "      for (int i = 0; i < txt.Length; i++) {",
+    "        char c = txt[i];",
+    "        if (c == (char)13) continue;",
+    "        if (c == (char)10) { uni.Add(VkInput(0x0D, false)); uni.Add(VkInput(0x0D, true)); }",
+    "        else { uni.Add(UniInput((ushort)c, false)); uni.Add(UniInput((ushort)c, true)); }",
+    "      }",
+    "      if (uni.Count > 0) { sent = SendInput((uint)uni.Count, uni.ToArray(), cbSize); }",
+    "      usedMethod = \\"win32-unicode\\";",
+    "    } else {",
+    "      bool isWinTerm = cls == \\"CASCADIA_HOSTING_WINDOW_CLASS\\" || proc.Equals(\\"WindowsTerminal\\", StringComparison.OrdinalIgnoreCase);",
+    "      if (isWinTerm) {",
+    "        INPUT[] seq = new INPUT[6];",
+    "        seq[0] = VkInput(0x11, false); seq[1] = VkInput(0x10, false); seq[2] = VkInput(0x56, false);",
+    "        seq[3] = VkInput(0x56, true); seq[4] = VkInput(0x10, true); seq[5] = VkInput(0x11, true);",
+    "        sent = SendInput(6, seq, cbSize);",
+    "        usedMethod = \\"win32-terminal-paste\\";",
+    "      } else {",
+    "        INPUT[] seq = new INPUT[4];",
+    "        seq[0] = VkInput(0x11, false); seq[1] = VkInput(0x56, false); seq[2] = VkInput(0x56, true); seq[3] = VkInput(0x11, true);",
+    "        sent = SendInput(4, seq, cbSize);",
+    "      }",
+    "      if (sent == 0) {",
+    "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 0, UIntPtr.Zero);",
+    "        Thread.Sleep(15);",
+    "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 0, UIntPtr.Zero);",
+    "        Thread.Sleep(15);",
+    "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 2, UIntPtr.Zero);",
+    "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 2, UIntPtr.Zero);",
+    "        sent = 4; usedMethod = \\"win32-keybd-fallback\\";",
+    "      }",
+    "    }",
+    "    return \\"OK|\\" + proc + \\"|\\" + title + \\"|\\" + sent + \\"|\\" + usedMethod + \\"|\\" + cbSize;",
+    "  }",
+    "}",
+    "'@",
+    "Write-Output 'READY'",
+    "while ($true) {",
+    "  $line = [Console]::In.ReadLine()",
+    "  if ($null -eq $line) { break }",
+    "  if ([string]::IsNullOrWhiteSpace($line)) { continue }",
+    "  try {",
+    "    $req = $line | ConvertFrom-Json",
+    "    $id = [string]$req.id",
+    "    $op = [string]$req.op",
+    "    if ($op -eq 'remember') {",
+    "      $out = [AvaInjector]::Remember([int]$req.ownPid)",
+    "      $res = @{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress",
+    "      Write-Output $res",
+    "    } elseif ($op -eq 'inject') {",
+    "      $out = [AvaInjector]::Inject([long]$req.hwnd, [int]$req.ownPid, [string]$req.mode, [string]$req.textB64)",
+    "      $res = @{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress",
+    "      Write-Output $res",
+    "    } elseif ($op -eq 'ping') {",
+    "      Write-Output (@{ id = $id; ok = $true; raw = 'PONG' } | ConvertTo-Json -Compress)",
+    "    }",
+    "  } catch {",
+    "    $msg = $_.Exception.Message.Replace([char]13, ' ').Replace([char]10, ' ')",
+    "    Write-Output (@{ id = '0'; ok = $false; error = $msg } | ConvertTo-Json -Compress)",
+    "  }",
+    "}",
+  ].join("\\n");
+}
+
+function ensureWin32Worker() {
+  if (process.platform !== "win32") return null;
+  if (win32Worker && !win32Worker.killed) return win32Worker;
+  try {
+    const encoded = Buffer.from(buildWin32WorkerScript(), "utf16le").toString("base64");
+    const child = spawn(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
-      { timeout: 3000, windowsHide: true },
-      (err, stdout) => {
-        if (err || !stdout) return resolve(null);
-        const line = String(stdout).trim().split(/\\r?\\n/).pop() || "";
-        const parts = line.split("|");
-        const hwnd = Number(parts[0] || 0);
-        const pid = Number(parts[1] || 0);
-        const title = parts.slice(2).join("|").trim();
-        if (hwnd > 0 && pid !== process.pid) {
-          lastExternalHwnd = hwnd;
-          lastExternalTitle = title;
-        }
-        resolve({ hwnd: lastExternalHwnd, title: lastExternalTitle });
-      },
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
     );
+    win32Worker = child;
+    win32WorkerReady = false;
+    win32WorkerBuf = "";
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      win32WorkerBuf += String(chunk || "");
+      let idx;
+      while ((idx = win32WorkerBuf.indexOf("\\n")) !== -1) {
+        const line = win32WorkerBuf.slice(0, idx).trim();
+        win32WorkerBuf = win32WorkerBuf.slice(idx + 1);
+        if (!line) continue;
+        if (line === "READY") {
+          win32WorkerReady = true;
+          continue;
+        }
+        try {
+          const msg = JSON.parse(line);
+          const pending = win32Pending.get(String(msg.id || ""));
+          if (pending) {
+            win32Pending.delete(String(msg.id || ""));
+            clearTimeout(pending.timer);
+            pending.resolve(msg);
+          }
+        } catch {
+          // ignore malformed worker line
+        }
+      }
+    });
+
+    child.on("exit", () => {
+      if (win32Worker === child) {
+        win32Worker = null;
+        win32WorkerReady = false;
+        for (const [, pending] of win32Pending) {
+          clearTimeout(pending.timer);
+          pending.resolve({ ok: false, error: "worker exited" });
+        }
+        win32Pending.clear();
+      }
+    });
+    child.on("error", (err) => {
+      logEvent("warn", "Win32 worker spawn error: " + String(err?.message || err));
+    });
+    return child;
+  } catch (err) {
+    logEvent("warn", "ensureWin32Worker failed: " + String(err?.message || err));
+    return null;
+  }
+}
+
+function sendWin32Command(payload, timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    const child = ensureWin32Worker();
+    if (!child || !child.stdin || child.stdin.destroyed) {
+      return resolve({ ok: false, error: "Win32 worker unavailable" });
+    }
+    const id = String(++win32ReqSeq);
+    const timer = setTimeout(() => {
+      win32Pending.delete(id);
+      resolve({ ok: false, error: "Win32 worker timeout" });
+    }, timeoutMs);
+    win32Pending.set(id, { resolve, timer });
+    try {
+      child.stdin.write(JSON.stringify({ ...payload, id }) + "\\n", "utf8");
+    } catch (err) {
+      win32Pending.delete(id);
+      clearTimeout(timer);
+      resolve({ ok: false, error: String(err?.message || err) });
+    }
   });
 }
 
-function pasteIntoTargetWindowWin32(targetHwnd) {
-  return new Promise((resolve, reject) => {
-    const hwndArg = Number(targetHwnd || 0);
-    const ps = [
-      "Add-Type -TypeDefinition @'",
-      "using System;",
-      "using System.Text;",
-      "using System.Threading;",
-      "using System.Runtime.InteropServices;",
-      "public class AvaPaste {",
-      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
-      "  [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
-      "  [DllImport(\\"user32.dll\\")] public static extern bool IsWindow(IntPtr hWnd);",
-      "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);",
-      "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);",
-      "  [DllImport(\\"user32.dll\\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);",
-      "  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public KEYBDINPUT ki; }",
-      "  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }",
-      "  [DllImport(\\"user32.dll\\")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);",
-      "  static void ReleaseMod(byte vk) { keybd_event(vk, 0, 2, UIntPtr.Zero); }",
-      "  static INPUT KeyInput(ushort vk, uint flags) { INPUT inp = new INPUT(); inp.type = 1; inp.ki.wVk = vk; inp.ki.dwFlags = flags; return inp; }",
-      "  public static string FocusAndPaste(long target, int ownPid) {",
-      "    IntPtr h = new IntPtr(target);",
-      "    uint fpid = 0; IntPtr cur = GetForegroundWindow(); GetWindowThreadProcessId(cur, out fpid);",
-      "    if (target > 0 && IsWindow(h)) { SetForegroundWindow(h); } else if (cur != IntPtr.Zero && fpid != ownPid) { h = cur; }",
-      "    byte[] mods = new byte[] { 0x11, 0xA2, 0xA3, 0x10, 0xA0, 0xA1, 0x12, 0xA4, 0xA5, 0x20 };",
-      "    foreach (byte m in mods) { ReleaseMod(m); }",
-      "    Thread.Sleep(75);",
-      "    INPUT[] inputs = new INPUT[4];",
-      "    inputs[0] = KeyInput(0x11, 0);",
-      "    inputs[1] = KeyInput(0x56, 0);",
-      "    inputs[2] = KeyInput(0x56, 2);",
-      "    inputs[3] = KeyInput(0x11, 2);",
-      "    SendInput(4, inputs, Marshal.SizeOf(typeof(INPUT)));",
-      "    StringBuilder sb = new StringBuilder(256);",
-      "    if (h != IntPtr.Zero) GetWindowText(h, sb, 256);",
-      "    return sb.ToString();",
-      "  }",
-      "}",
-      "'@",
-      "$t = [AvaPaste]::FocusAndPaste(" + hwndArg + ", " + process.pid + ")",
-      "Write-Output $t",
-    ].join("\\n");
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
-      { timeout: 6500, windowsHide: true },
-      (err, stdout) => {
-        if (err) return reject(err);
-        resolve({ targetTitle: String(stdout || "").trim() });
-      },
-    );
-  });
+async function rememberForegroundWindowWin32() {
+  if (process.platform !== "win32") return null;
+  const resp = await sendWin32Command({ op: "remember", ownPid: process.pid }, 3500);
+  if (!resp || !resp.ok || !resp.raw) return null;
+  const parts = String(resp.raw).split("|");
+  const hwnd = Number(parts[0] || 0);
+  const pid = Number(parts[1] || 0);
+  const title = parts.slice(3).join("|").trim();
+  if (hwnd > 0 && pid !== process.pid) {
+    lastExternalHwnd = hwnd;
+    lastExternalTitle = title;
+  }
+  return { hwnd: lastExternalHwnd, title: lastExternalTitle };
+}
+
+async function injectTextWin32({ targetHwnd, text, mode }) {
+  if (process.platform !== "win32") return { ok: false, error: "Only supported on Windows" };
+  const textB64 = mode === "unicode" ? Buffer.from(String(text || ""), "utf8").toString("base64") : "";
+  const resp = await sendWin32Command(
+    {
+      op: "inject",
+      hwnd: Number(targetHwnd || 0),
+      ownPid: process.pid,
+      mode: mode || "paste",
+      textB64,
+    },
+    6500,
+  );
+  if (!resp || !resp.ok || !resp.raw) {
+    return { ok: false, error: resp?.error || "عدم پاسخ‌گویی سرویس تزریق ویندوز" };
+  }
+  const parts = String(resp.raw).split("|");
+  const status = parts[0];
+  const targetProcess = parts[1] || "";
+  const targetTitle = parts[2] || "";
+  const sentCount = Number(parts[3] || 0);
+  const method = parts[4] || "win32-sendinput";
+  if (status === "UIPI") {
+    return { ok: false, uipiBlocked: true, targetProcess, targetTitle };
+  }
+  if (status === "ERR") {
+    return { ok: false, targetProcess, targetTitle, error: "پنجره فعالی برای تزریق متن پیدا نشد؛ متن در کلیپ‌بورد کپی شد." };
+  }
+  return { ok: status === "OK", targetProcess, targetTitle, sentCount, method };
 }
 
 // ===== GitHub Auto-Updater (https://github.com/fkpoub-byute/avaflow) =====
@@ -2895,6 +3209,9 @@ app.whenReady().then(async () => {
   setupTray();
   startOrStopRulesWatcher();
   startLiveStateWatcher();
+  if (process.platform === "win32") {
+    setTimeout(() => ensureWin32Worker(), 1800);
+  }
   checkRulesOnce().catch(() => {});
   initAutoUpdater();
   registerGlobalHotkey(activeHotkeyAccelerator);
@@ -2917,6 +3234,7 @@ app.on("will-quit", () => {
     clearInterval(liveWatchTimer);
     liveWatchTimer = null;
   }
+  stopWin32Worker();
   if (localServer) {
     try { localServer.close(); } catch {}
   }
