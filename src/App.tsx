@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Mic, Moon, Settings2, Sun, Upload } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import { DynamicIsland } from "./components/DynamicIsland";
+import { LandingSection } from "./components/LandingSection";
+import { OnboardingModal } from "./components/OnboardingModal";
 import { SeasonalCanvas } from "./components/SeasonalCanvas";
-import { SEASONAL_THEMES, THEME_LIST } from "./data/themes";
+import { SEASONAL_THEMES } from "./data/themes";
 import {
-  EMOTION_LABELS,
-  LED_PALETTES,
   type AppearanceConfig,
   type EngineConfig,
   type FaceEmotion,
@@ -34,6 +34,14 @@ import {
   probeLocalServers,
   scanBrowserHardware,
 } from "./utils/hardware";
+import {
+  AUDIO_FILE_ACCEPT,
+  MAX_AUDIO_DURATION_LABEL,
+  MAX_AUDIO_DURATION_SEC,
+  MAX_AUDIO_FILE_SIZE_MB,
+  validateAudioFile,
+} from "./utils/audioValidation";
+import { getJalaliCalendarState } from "./utils/jalaliCalendar";
 import { applyVoicePunctuation, cleanTranscriptText } from "./utils/persianText";
 import { playEmotionSound, playSound, type SoundSettings } from "./utils/sounds";
 
@@ -92,6 +100,14 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   excludedApps: [],
   autoHideFullscreen: false,
   islandPaused: false,
+  autoCalendarTheme: false,
+  hotkeyAccelerator: "CommandOrControl+Space",
+  targetDisplayId: "primary",
+  autoUpdateEnabled: true,
+  maxBandwidthKBps: 0,
+  onboardingDone: false,
+  detectMusic: true,
+  detectNetworkVpn: true,
 };
 
 const DEFAULT_ENGINE: EngineConfig = {
@@ -205,6 +221,9 @@ export default function App() {
   const [overrideEmotion, setOverrideEmotion] = useState<FaceEmotion | null>(null);
   const [transientEmotion, setTransientEmotion] = useState<FaceEmotion | null>(null);
   const [isSleepy, setIsSleepy] = useState(false);
+  const [isMusicPlaying, setIsMusicPlaying] = useState(false);
+  const lastMusicPlayingRef = useRef(false);
+  const lastVpnConnectedRef = useRef(false);
 
   const [currentText, setCurrentText] = useState("");
   const [interimText, setInterimText] = useState("");
@@ -247,8 +266,10 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Command palette (Ctrl+K)
+  // Command palette (Ctrl+K) & First-run Onboarding wizard
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const secretsLoadedRef = useRef(false);
 
   // Ambient Focus / Pomodoro timer
   const [focusTotalSec, setFocusTotalSec] = useState(0);
@@ -344,7 +365,61 @@ export default function App() {
     }
   }, [appearance.desktopTheme, isDesktopOverlay]);
 
-  // Debounced localStorage writes to avoid synchronous serialization on slider drags / rapid updates
+  // First-run onboarding prompt (gentle, once)
+  useEffect(() => {
+    if (!readStorage(STORAGE_KEYS.appearance, DEFAULT_APPEARANCE).onboardingDone) {
+      setOnboardingOpen(true);
+    }
+  }, []);
+
+  // Load OS-encrypted API keys from Electron safeStorage (Windows DPAPI)
+  useEffect(() => {
+    const bridge = window.avaflowDesktop;
+    if (!bridge?.loadSecrets) {
+      secretsLoadedRef.current = true;
+      return;
+    }
+    bridge
+      .loadSecrets()
+      .then((secrets) => {
+        if (!secrets) return;
+        setEngineConfig((prev) => ({
+          ...prev,
+          customBearerToken: secrets.customBearerToken || prev.customBearerToken,
+          ttsToken: secrets.ttsToken || prev.ttsToken,
+        }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        secretsLoadedRef.current = true;
+      });
+  }, []);
+
+  // Sync Jalali (Persian) calendar seasons & events when auto-calendar mode is enabled
+  useEffect(() => {
+    if (!appearance.autoCalendarTheme) return;
+    const applyCalendarTheme = () => {
+      const cal = getJalaliCalendarState();
+      const targetTheme = SEASONAL_THEMES[cal.recommendedThemeId];
+      if (!targetTheme) return;
+      setAppearance((prev) => {
+        if (prev.themeId === targetTheme.id) return prev;
+        return {
+          ...prev,
+          themeId: targetTheme.id,
+          ledColor: targetTheme.defaultLed,
+          dotShape: targetTheme.defaultDotShape,
+          particleIntensity:
+            targetTheme.particleKind === "none" ? 0 : Math.max(prev.particleIntensity, 55),
+        };
+      });
+    };
+    applyCalendarTheme();
+    const id = window.setInterval(applyCalendarTheme, 60 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [appearance.autoCalendarTheme]);
+
+  // Debounced localStorage writes (scrubbing API keys in Electron so DPAPI safeStorage owns them)
   useEffect(() => {
     const id = window.setTimeout(() => {
       window.localStorage.setItem(STORAGE_KEYS.appearance, JSON.stringify(appearance));
@@ -354,7 +429,23 @@ export default function App() {
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      window.localStorage.setItem(STORAGE_KEYS.engine, JSON.stringify(engineConfig));
+      const bridge = window.avaflowDesktop;
+      if (bridge?.saveSecrets && secretsLoadedRef.current) {
+        bridge
+          .saveSecrets({
+            customBearerToken: engineConfig.customBearerToken,
+            ttsToken: engineConfig.ttsToken,
+          })
+          .catch(() => {});
+        const scrubbed: EngineConfig = {
+          ...engineConfig,
+          customBearerToken: "",
+          ttsToken: "",
+        };
+        window.localStorage.setItem(STORAGE_KEYS.engine, JSON.stringify(scrubbed));
+      } else {
+        window.localStorage.setItem(STORAGE_KEYS.engine, JSON.stringify(engineConfig));
+      }
     }, 380);
     return () => window.clearTimeout(id);
   }, [engineConfig]);
@@ -497,6 +588,94 @@ export default function App() {
     };
   }, [appearance.idleSleepSeconds]);
 
+  // Live browser online / offline watcher
+  useEffect(() => {
+    const onOffline = () => {
+      if (appearance.detectNetworkVpn === false) return;
+      playEmotionSound("offline", soundSettings, true);
+      flashEmotion("offline", 4400);
+      notify("اتصال اینترنت قطع شد");
+    };
+    const onOnline = () => {
+      if (appearance.detectNetworkVpn === false) return;
+      playEmotionSound("online", soundSettings, true);
+      flashEmotion("online", 3000);
+      notify("اتصال اینترنت برقرار شد");
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [appearance.detectNetworkVpn, soundSettings, flashEmotion, notify]);
+
+  // Live Electron Windows media (music) & VPN adapter watchers
+  useEffect(() => {
+    const bridge = window.avaflowDesktop;
+    if (!bridge?.isDesktop) return;
+    let cancelled = false;
+
+    const handleMedia = (status: { playing: boolean; title?: string; artist?: string }) => {
+      if (cancelled) return;
+      const next = Boolean(status?.playing);
+      setIsMusicPlaying(next);
+      if (next && !lastMusicPlayingRef.current && appearance.detectMusic !== false) {
+        playEmotionSound("music", soundSettings, true);
+        const label = status.title ? `در حال پخش: ${status.title}` : "پخش موسیقی شناسایی شد";
+        notify(label);
+      }
+      lastMusicPlayingRef.current = next;
+    };
+
+    const handleNetwork = (status: { vpnConnected: boolean; vpnAdapter?: string }) => {
+      if (cancelled) return;
+      const next = Boolean(status?.vpnConnected);
+      if (next && !lastVpnConnectedRef.current && appearance.detectNetworkVpn !== false) {
+        playEmotionSound("vpn", soundSettings, true);
+        flashEmotion("vpn", 3600);
+        notify(`VPN متصل شد${status.vpnAdapter ? ` (${status.vpnAdapter})` : ""}`);
+      }
+      lastVpnConnectedRef.current = next;
+    };
+
+    bridge.getMediaStatus?.().then((s) => {
+      if (s) {
+        lastMusicPlayingRef.current = Boolean(s.playing);
+        if (!cancelled) setIsMusicPlaying(Boolean(s.playing));
+      }
+    }).catch(() => {});
+
+    bridge.getNetworkStatus?.().then((s) => {
+      if (s) lastVpnConnectedRef.current = Boolean(s.vpnConnected);
+    }).catch(() => {});
+
+    const unsubMedia = bridge.onMediaStatus?.(handleMedia);
+    const unsubNet = bridge.onNetworkStatus?.(handleNetwork);
+    return () => {
+      cancelled = true;
+      unsubMedia?.();
+      unsubNet?.();
+    };
+  }, [appearance.detectMusic, appearance.detectNetworkVpn, soundSettings, flashEmotion, notify]);
+
+  const handleTestLiveState = useCallback(
+    (emo: FaceEmotion, label: string) => {
+      if (emo === "idle") {
+        setOverrideEmotion(null);
+        setTransientEmotion(null);
+        playEmotionSound("idle", soundSettings, true);
+        notify(label);
+        return;
+      }
+      setOverrideEmotion(null);
+      playEmotionSound(emo, soundSettings, true);
+      flashEmotion(emo, emo === "music" ? 4600 : 3200);
+      notify(label);
+    },
+    [soundSettings, flashEmotion, notify],
+  );
+
   const effectiveEmotion: FaceEmotion = isRecording
     ? "listening"
     : isProcessing || isTransforming
@@ -507,11 +686,13 @@ export default function App() {
           ? transientEmotion
           : overrideEmotion
             ? overrideEmotion
-            : isHoveringIsland && !expanded
-              ? "curious"
-              : isSleepy && !expanded
-                ? "sleepy"
-                : "idle";
+            : isMusicPlaying && appearance.detectMusic !== false && !expanded
+              ? "music"
+              : isHoveringIsland && !expanded
+                ? "curious"
+                : isSleepy && !expanded
+                  ? "sleepy"
+                  : "idle";
 
   const handleAppearanceChange = useCallback((patch: Partial<AppearanceConfig>) => {
     setAppearance((prev) => ({ ...prev, ...patch }));
@@ -703,6 +884,7 @@ export default function App() {
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : "خطا در تبدیل صوت به متن.";
+        window.avaflowDesktop?.logClientEvent?.("error", `STT: ${msg}`);
         setErrorMessage(msg);
         playEmotionSound("error", soundSettings);
         flashEmotion("error", 3200);
@@ -758,6 +940,9 @@ export default function App() {
     setInterimText("");
     cancelledRef.current = false;
 
+    // Save the currently focused external window (e.g. Word, Telegram) before starting recording
+    window.avaflowDesktop?.rememberForegroundWindow?.().catch(() => {});
+
     if (engineConfig.activeEngine === "browser-live") {
       const win = window as unknown as {
         SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -812,7 +997,12 @@ export default function App() {
       recordStartRef.current = Date.now();
       setRecordingSeconds(0);
       timerRef.current = window.setInterval(() => {
-        setRecordingSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
+        const elapsed = Math.floor((Date.now() - recordStartRef.current) / 1000);
+        setRecordingSeconds(elapsed);
+        if (elapsed >= MAX_AUDIO_DURATION_SEC) {
+          stopRecording(false);
+          notify(`حداکثر زمان ضبط (${MAX_AUDIO_DURATION_LABEL}) به پایان رسید و تبدیل صوت آغاز شد.`);
+        }
       }, 250);
 
       setIsRecording(true);
@@ -928,17 +1118,18 @@ export default function App() {
     });
   }, [handleToggleRecord]);
 
-  // Sync Game Mode / App Exclusion rules to Electron main process
+  // Sync Game Mode / App Exclusion & Fullscreen Auto-Hide rules to Electron main process
   useEffect(() => {
     const bridge = window.avaflowDesktop;
     if (!bridge?.setRulesConfig) return;
     bridge
       .setRulesConfig({
         excludedApps: appearance.excludedApps ?? [],
+        autoHideFullscreen: Boolean(appearance.autoHideFullscreen),
         manualPaused: Boolean(appearance.islandPaused),
       })
       .catch(() => {});
-  }, [appearance.excludedApps, appearance.islandPaused]);
+  }, [appearance.excludedApps, appearance.autoHideFullscreen, appearance.islandPaused]);
 
   useEffect(() => {
     const bridge = window.avaflowDesktop;
@@ -952,10 +1143,30 @@ export default function App() {
         );
       }
       if (status.hiddenByApp) {
-        notify(`آیسلند به‌دلیل اجرای ${status.hiddenByApp} مخفی شد`);
+        notify(`آوا فلو به‌دلیل اجرای ${status.hiddenByApp} مخفی شد`);
+      } else if (status.hiddenByFullscreen) {
+        notify("آوا فلو به‌دلیل حالت تمام‌صفحه مخفی شد");
       }
     });
   }, [notify]);
+
+  // Sync saved desktop hotkey label on startup
+  useEffect(() => {
+    const bridge = window.avaflowDesktop;
+    if (!bridge?.getHotkey) return;
+    bridge
+      .getHotkey()
+      .then((res) => {
+        if (res?.accelerator && res?.label) {
+          setAppearance((prev) =>
+            prev.hotkeyAccelerator === res.accelerator && prev.hotkeyLabel === res.label
+              ? prev
+              : { ...prev, hotkeyAccelerator: res.accelerator, hotkeyLabel: res.label },
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Keep transparent overlay click-through except when interacting with Island
   useEffect(() => {
@@ -987,18 +1198,20 @@ export default function App() {
   const handleUploadFile = useCallback(
     async (file: File) => {
       if (isRecording || isProcessing) return;
-      if (file.size > 26 * 1024 * 1024) {
-        setErrorMessage("حجم فایل صوتی باید کمتر از ۲۶ مگابایت باشد.");
+      const check = await validateAudioFile(file);
+      if (!check.ok) {
+        setErrorMessage(check.error);
         playEmotionSound("error", soundSettings);
-        flashEmotion("error", 2800);
+        flashEmotion("error", 3200);
+        notify(check.error);
         setExpanded(true);
         setActiveTab("studio");
         return;
       }
       playSound("start", soundSettings);
-      await transcribeBlob(file, 0, "file", file.name);
+      await transcribeBlob(file, check.durationSec, "file", file.name);
     },
-    [flashEmotion, isProcessing, isRecording, soundSettings, transcribeBlob],
+    [flashEmotion, isProcessing, isRecording, notify, soundSettings, transcribeBlob],
   );
 
   const handleTransform = useCallback(
@@ -1039,7 +1252,9 @@ export default function App() {
           flashEmotion("happy", 2000);
         }
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : "خطا در ویرایش متن.");
+        const msg = err instanceof Error ? err.message : "خطا در ویرایش متن.";
+        window.avaflowDesktop?.logClientEvent?.("error", `Transform: ${msg}`);
+        setErrorMessage(msg);
         playEmotionSound("error", soundSettings);
         flashEmotion("error", 2600);
       } finally {
@@ -1092,7 +1307,9 @@ export default function App() {
       await audio.play();
     } catch (err) {
       setIsSpeaking(false);
-      setErrorMessage(err instanceof Error ? err.message : "خطا در پخش صوتی.");
+      const msg = err instanceof Error ? err.message : "خطا در پخش صوتی.";
+      window.avaflowDesktop?.logClientEvent?.("error", `TTS: ${msg}`);
+      setErrorMessage(msg);
       playEmotionSound("error", soundSettings);
       flashEmotion("error", 2400);
     }
@@ -1291,7 +1508,7 @@ export default function App() {
       <input
         ref={dropFileInputRef}
         type="file"
-        accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac"
+        accept={AUDIO_FILE_ACCEPT}
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -1420,262 +1637,47 @@ export default function App() {
         onStartFocus={handleStartFocus}
         onToggleFocusPause={handleToggleFocusPause}
         onResetFocus={handleResetFocus}
+        onOpenOnboarding={() => setOnboardingOpen(true)}
       />
 
-      {/* Minimal serene desktop showcase (hidden when running as native transparent Windows app) */}
+      {/* Editorial Landing Page & Illustrated Guide (hidden when running as native transparent Windows app) */}
       {!isDesktopOverlay && (
-      <main
-        className={`relative z-20 min-h-screen flex flex-col items-center justify-center px-6 pt-24 pb-12 text-center transition-opacity duration-300 ${
-          expanded ? "opacity-0 pointer-events-none" : "opacity-100"
-        }`}
-      >
-        <div className="w-full max-w-3xl space-y-8">
-          <div className="space-y-3">
-            <h1
-              className={`text-3xl sm:text-5xl font-semibold tracking-tight ${
-                isDark ? "text-zinc-100" : "text-zinc-900"
-              }`}
-              style={{ textWrap: "balance" }}
-            >
-              آوا آیسلند
-            </h1>
-            <p
-              className={`mx-auto max-w-xl text-sm sm:text-base leading-relaxed ${
-                isDark ? "text-zinc-400" : "text-zinc-600"
-              }`}
-            >
-              تبدیل صوت به متن داخل یک داینامیک آیسلند زنده با ۱۸ حالت چهره بامزه، ۱۴ تم فصلی، تایپ مستقیم در Word و نصاب دسکتاپ ویندوز (.EXE).
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("engine");
-                  setExpanded(true);
-                }}
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 transition-colors cursor-pointer ${
-                  isDark
-                    ? "bg-white/[0.04] border-white/[0.1] text-zinc-200 hover:bg-white/[0.08]"
-                    : "bg-white/90 border-zinc-300 text-zinc-800 hover:bg-white"
-                }`}
-              >
-                <span
-                  className="h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: activeBadgeDotHex, boxShadow: `0 0 8px ${activeBadgeDotHex}` }}
-                />
-                <span className="font-medium">موتور فعال: {activeEngineBadge.shortLabel}</span>
-                <span className="opacity-60" aria-hidden="true">·</span>
-                <span className="font-mono opacity-80" dir="ltr">
-                  {activeEngineBadge.detailLabel}
-                </span>
-              </button>
-              <span
-                className={`rounded-full border px-2.5 py-1 ${
-                  isDark
-                    ? "bg-white/[0.03] border-white/[0.08] text-zinc-300"
-                    : "bg-white/80 border-zinc-200 text-zinc-700"
-                }`}
-              >
-                زبان: {engineConfig.language === "en-US" ? "English" : "فارسی"}
-              </span>
-              {appearance.islandPaused && (
-                <button
-                  type="button"
-                  onClick={() => handleAppearanceChange({ islandPaused: false })}
-                  className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-amber-200 cursor-pointer"
-                >
-                  حالت بازی روشن (برای نمایش کلیک کنید)
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleToggleRecord}
-              className={`capsule-btn inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold cursor-pointer whitespace-nowrap shadow-sm ${
-                isRecording
-                  ? "bg-rose-500 text-white hover:bg-rose-400"
-                  : isDark
-                    ? "bg-zinc-100 text-zinc-950 hover:bg-white"
-                    : "bg-zinc-900 text-white hover:bg-zinc-800"
-              }`}
-            >
-              <Mic className="h-4 w-4" />
-              <span>{isRecording ? "توقف و تبدیل صوت" : "شروع ضبط صدا"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => dropFileInputRef.current?.click()}
-              className={`capsule-btn inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer whitespace-nowrap border ${
-                isDark
-                  ? "bg-white/[0.04] border-white/[0.1] text-zinc-200 hover:bg-white/[0.09]"
-                  : "bg-white/90 border-zinc-300 text-zinc-800 hover:bg-white"
-              }`}
-            >
-              <Upload className="h-4 w-4" />
-              <span>انتخاب فایل صوتی</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("windows");
-                setExpanded(true);
-              }}
-              className={`capsule-btn inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium cursor-pointer whitespace-nowrap border ${
-                isDark
-                  ? "bg-white/[0.04] border-white/[0.1] text-zinc-200 hover:bg-white/[0.09]"
-                  : "bg-white/90 border-zinc-300 text-zinc-800 hover:bg-white"
-              }`}
-            >
-              <Settings2 className="h-4 w-4" />
-              <span>نصاب ویندوز (.EXE)</span>
-            </button>
-          </div>
-
-          {/* Quick Capsule Material Finish Strip */}
-          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-            <span className="text-zinc-500 whitespace-nowrap">جنس بدنه:</span>
-            <div
-              className={`inline-flex items-center gap-1 rounded-full p-1 border ${
-                isDark
-                  ? "bg-white/[0.03] border-white/[0.08]"
-                  : "bg-white/75 border-zinc-200"
-              }`}
-            >
-              {(
-                [
-                  { id: "glass", label: "شیشه‌ای" },
-                  { id: "matte", label: "مات" },
-                  { id: "metallic", label: "فلزی" },
-                  { id: "aurora-rim", label: "لبه شفق" },
-                ] as const
-              ).map((m) => {
-                const active = (appearance.capsuleMaterial || "glass") === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleAppearanceChange({ capsuleMaterial: m.id })}
-                    className={`capsule-btn rounded-full px-3 py-1 text-xs font-medium cursor-pointer whitespace-nowrap ${
-                      active
-                        ? isDark
-                          ? "bg-zinc-100 text-zinc-950"
-                          : "bg-zinc-900 text-white"
-                        : isDark
-                          ? "text-zinc-400 hover:text-zinc-100"
-                          : "text-zinc-600 hover:text-zinc-900"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
-            <span className="text-zinc-500 hidden sm:inline" aria-hidden="true">·</span>
-            <span className={`text-xs ${isDark ? "text-zinc-400" : "text-zinc-600"}`}>
-              میانبر:{" "}
-              <span dir="ltr" className="font-mono tabular-nums">
-                {appearance.hotkeyLabel}
-              </span>
-            </span>
-          </div>
-
-          {/* Visual Miniature-Capsule Seasonal Themes Grid */}
-          <div className="space-y-3 pt-1">
-            <div className={`text-xs ${isDark ? "text-zinc-500" : "text-zinc-500"}`}>
-              تم‌های فصلی و مناسبتی · {currentTheme.name}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-              {THEME_LIST.map((t) => {
-                const active = appearance.themeId === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => handleSelectQuickTheme(t.id)}
-                    className={`theme-swatch-card flex flex-col items-center gap-1.5 rounded-2xl px-2 py-2.5 border cursor-pointer ${
-                      active
-                        ? isDark
-                          ? "bg-white/[0.11] border-white/30 text-white"
-                          : "bg-zinc-900 border-zinc-900 text-white"
-                        : isDark
-                          ? "bg-white/[0.025] border-white/[0.07] text-zinc-300 hover:bg-white/[0.07]"
-                          : "bg-white/80 border-zinc-200/90 text-zinc-700 hover:bg-white"
-                    }`}
-                  >
-                    <div
-                      className="flex h-6 w-full max-w-[78px] items-center justify-center gap-1.5 rounded-full border border-white/10"
-                      style={{
-                        backgroundColor: t.islandBg,
-                        boxShadow: active ? `0 0 14px -3px ${t.islandTopGlow}` : "none",
-                      }}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: t.accentHex }}
-                      />
-                      <span
-                        className="h-0.5 w-2.5 rounded-full opacity-80"
-                        style={{ backgroundColor: t.accentSecondary }}
-                      />
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: t.accentHex }}
-                      />
-                    </div>
-                    <span className="text-[11px] font-medium truncate w-full text-center">
-                      {t.name}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Clean Unboxed Emotion Showcase Strip */}
-          <div className={`space-y-2.5 pt-2 border-t ${isDark ? "border-white/[0.07]" : "border-zinc-300/60"}`}>
-            <div className={`text-xs ${isDark ? "text-zinc-500" : "text-zinc-500"}`}>
-              حالات چهره و صدای اختصاصی هر احساس
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-x-1 gap-y-1">
-              {EMOTION_LABELS.map((em) => {
-                const active = effectiveEmotion === em.id;
-                return (
-                  <button
-                    key={em.id}
-                    type="button"
-                    onClick={() => handlePreviewEmotion(em.id)}
-                    className={`capsule-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs cursor-pointer whitespace-nowrap ${
-                      active
-                        ? isDark
-                          ? "bg-white/[0.12] text-white font-medium"
-                          : "bg-zinc-900 text-white font-medium"
-                        : isDark
-                          ? "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]"
-                          : "text-zinc-600 hover:text-zinc-900 hover:bg-white/75"
-                    }`}
-                  >
-                    {active && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full shrink-0"
-                        style={{
-                          backgroundColor: LED_PALETTES[appearance.ledColor].primary,
-                          boxShadow: `0 0 8px ${LED_PALETTES[appearance.ledColor].primary}`,
-                        }}
-                      />
-                    )}
-                    <span>{em.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </main>
+        <LandingSection
+          isDark={isDark}
+          expanded={expanded}
+          isRecording={isRecording}
+          currentTheme={currentTheme}
+          activeEmotion={effectiveEmotion}
+          appearance={appearance}
+          engineConfig={engineConfig}
+          activeEngineBadge={activeEngineBadge}
+          activeBadgeDotHex={activeBadgeDotHex}
+          onToggleRecord={handleToggleRecord}
+          onPickFile={() => dropFileInputRef.current?.click()}
+          onOpenEngineTab={() => {
+            setActiveTab("engine");
+            setExpanded(true);
+          }}
+          onOpenWindowsTab={() => {
+            setActiveTab("windows");
+            setExpanded(true);
+          }}
+          onOpenInfoTab={() => {
+            setActiveTab("info");
+            setExpanded(true);
+          }}
+          onOpenAppearanceTab={() => {
+            setActiveTab("appearance");
+            setExpanded(true);
+          }}
+          onOpenOnboarding={() => setOnboardingOpen(true)}
+          onTestLiveState={handleTestLiveState}
+          onSelectTheme={handleSelectQuickTheme}
+          onPreviewEmotion={handlePreviewEmotion}
+          onSelectMaterial={(m) => handleAppearanceChange({ capsuleMaterial: m })}
+          onResumeFromPause={() => handleAppearanceChange({ islandPaused: false })}
+          onNotify={notify}
+        />
       )}
 
       {/* Quiet corner theme switch (hidden in transparent desktop app mode) */}
@@ -1700,10 +1702,23 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm pointer-events-none">
           <div className="rounded-3xl border border-dashed border-white/40 bg-[#06070A] px-10 py-8 text-center space-y-1.5">
             <div className="text-base font-semibold text-zinc-100">فایل صوتی را رها کنید</div>
-            <div className="text-xs text-zinc-400">پشتیبانی از MP3، WAV، M4A، OGG، WEBM و FLAC</div>
+            <div className="text-xs text-zinc-400">
+              فقط صوت: MP3، WAV، M4A، OGG، OPUS، WEBM، FLAC و AAC · حداکثر {MAX_AUDIO_FILE_SIZE_MB} مگابایت و {MAX_AUDIO_DURATION_LABEL}
+            </div>
           </div>
         </div>
       )}
+
+      {/* First-run 3-step Onboarding Wizard */}
+      <OnboardingModal
+        open={onboardingOpen}
+        appearance={appearance}
+        engineConfig={engineConfig}
+        onAppearanceChange={handleAppearanceChange}
+        onEngineConfigChange={handleEngineConfigChange}
+        onClose={() => setOnboardingOpen(false)}
+        onNotify={notify}
+      />
     </div>
   );
 }

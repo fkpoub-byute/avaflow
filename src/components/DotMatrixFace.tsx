@@ -256,7 +256,11 @@ export function DotMatrixFace({
         emo === "silly" ||
         emo === "proud" ||
         emo === "pout" ||
-        emo === "error";
+        emo === "error" ||
+        emo === "music" ||
+        emo === "offline" ||
+        emo === "online" ||
+        emo === "vpn";
 
       const minInterval = eco
         ? isActiveEmo
@@ -337,6 +341,10 @@ export function DotMatrixFace({
       let activeHex = palette.primary;
       if (emo === "error") activeHex = "#FB7185";
       else if (emo === "love") activeHex = "#FB7185";
+      else if (emo === "music") activeHex = "#C084FC";
+      else if (emo === "offline") activeHex = "#F59E0B";
+      else if (emo === "online") activeHex = "#34D399";
+      else if (emo === "vpn") activeHex = "#22D3EE";
       else if (emo === "starry" && colorId === "ice") activeHex = "#FDE047";
       else if (emo === "proud" && colorId === "ice") activeHex = "#FBBF24";
       else if (emo === "pout" && colorId === "ice") activeHex = "#FDA4AF";
@@ -344,7 +352,15 @@ export function DotMatrixFace({
       else if (emo === "excited" && colorId === "ice") activeHex = "#34D399";
       const [ar, ag, ab] = hexToRgb(activeHex);
       const [br, bg, bb] = hexToRgb(
-        emo === "love" || emo === "shy" || emo === "pout" || emo === "silly" ? "#FB7185" : blushHex,
+        emo === "music"
+          ? "#34D399"
+          : emo === "offline"
+            ? "#FB7185"
+            : emo === "vpn"
+              ? "#67E8F9"
+              : emo === "love" || emo === "shy" || emo === "pout" || emo === "silly"
+                ? "#FB7185"
+                : blushHex,
       );
 
       const gxOff = p.x * (cols * 0.085);
@@ -353,28 +369,40 @@ export function DotMatrixFace({
       const breath = Math.sin(t * 2.1) * 0.08;
 
       // Subtle playful head bob in dot units on lively emotions
+      const beatPulse = emo === "music" ? Math.pow(Math.abs(Math.sin(t * 6.07)), 2) : 0; // ~116 BPM
       const bobDots =
-        emo === "happy"
-          ? Math.sin(t * 6.5) * 0.22
-          : emo === "excited"
-            ? Math.abs(Math.sin(t * 8.2)) * -0.4
-            : emo === "laugh"
-              ? Math.sin(t * 16) * 0.28
-              : emo === "starry"
-                ? Math.sin(t * 5.6) * -0.22
-                : emo === "silly"
-                  ? Math.sin(t * 7.2) * 0.24
-                  : emo === "proud"
-                    ? -0.18 + Math.sin(t * 3.1) * 0.1
-                    : emo === "pout"
-                      ? 0.16 + Math.sin(t * 4.2) * 0.08
-                      : 0;
+        emo === "music"
+          ? -beatPulse * 0.42 + Math.sin(t * 3.04) * 0.14
+          : emo === "happy"
+            ? Math.sin(t * 6.5) * 0.22
+            : emo === "excited"
+              ? Math.abs(Math.sin(t * 8.2)) * -0.4
+              : emo === "laugh"
+                ? Math.sin(t * 16) * 0.28
+                : emo === "starry"
+                  ? Math.sin(t * 5.6) * -0.22
+                  : emo === "silly"
+                    ? Math.sin(t * 7.2) * 0.24
+                    : emo === "proud"
+                      ? -0.18 + Math.sin(t * 3.1) * 0.1
+                      : emo === "pout"
+                        ? 0.16 + Math.sin(t * 4.2) * 0.08
+                        : emo === "offline"
+                          ? Math.sin(t * 2.8) * 0.15
+                          : emo === "online"
+                            ? Math.abs(Math.sin(t * 6.0)) * -0.28
+                            : 0;
 
-      // TRUE square dot-space metrics (eliminates 1.4x horizontal stretching!)
+      // TRUE square dot-space metrics (shift face slightly left when corner status icon is shown)
+      const hasCornerBadge = emo === "offline" || emo === "online" || emo === "vpn";
       const maxCol = cols - 1;
       const maxRow = rows - 1;
-      const faceCenterX = maxCol * 0.5;
-      const eyeSpacing = dens === "bold" ? maxCol * 0.225 : maxCol * 0.21;
+      const faceCenterX = hasCornerBadge ? maxCol * 0.4 : maxCol * 0.5;
+      const eyeSpacing = hasCornerBadge
+        ? maxCol * 0.165
+        : dens === "bold"
+          ? maxCol * 0.225
+          : maxCol * 0.21;
       const eyeYDot = (emo === "sleepy" ? maxRow * 0.37 : maxRow * 0.34) + bobDots;
       const eyeBaseR = Math.max(1.85, maxRow * 0.215);
       const mouthYDot = maxRow * 0.77 + bobDots * 0.65;
@@ -477,9 +505,10 @@ export function DotMatrixFace({
                   target = Math.max(target, clamp01(1.08 - d * 1.25));
                 }
               }
-            } else if (emo === "happy") {
-              // Crisp joyful curved arches: ^  ^
-              const archV = -0.46 + u * u * 0.88;
+            } else if (emo === "happy" || emo === "music" || emo === "online") {
+              // Crisp joyful curved arches: ^  ^ (bouncing gently on music/online!)
+              const squash = emo === "music" ? 0.78 + beatPulse * 0.28 : 0.88;
+              const archV = -0.46 + u * u * squash;
               const d = lineDist(v, archV);
               if (Math.abs(u) <= 1.08 && d < 0.36) {
                 target = Math.max(target, clamp01(1.1 - d * 1.4));
@@ -526,18 +555,17 @@ export function DotMatrixFace({
                 if (openScale > 0.6 && Math.hypot(u + 0.26, v + 0.02) < 0.22) b = 1;
                 target = Math.max(target, b);
               }
-            } else if (emo === "error") {
-              // Truly empathetic worried/sad eyes: outer corners droop softly (/  \)
+            } else if (emo === "error" || emo === "offline") {
+              // Worried / disconnected drooping eyes: (/  \)
               const slope = isLeft ? -0.44 : 0.44;
               const lidV = -0.18 + u * slope;
               const dLid = lineDist(v, lidV);
               if (Math.abs(u) <= 1.0 && dLid < 0.32 && v < 0.5) {
-                target = Math.max(target, 0.96);
+                target = Math.max(target, emo === "offline" ? 0.72 + Math.abs(Math.sin(t * 3.8)) * 0.28 : 0.96);
               }
-              // Soft tearful lower orb under the worried brow
               const dOrb = Math.hypot(u * 1.05, (v - 0.45) * 1.15);
               if (dOrb <= 0.68 && v >= lidV + 0.18) {
-                target = Math.max(target, clamp01(0.95 - dOrb * 0.35));
+                target = Math.max(target, clamp01(0.92 - dOrb * 0.35));
               }
             } else if (emo === "sleepy") {
               // Peaceful closed resting lids (‿  ‿)
@@ -547,12 +575,16 @@ export function DotMatrixFace({
               if (Math.abs(u) <= 1.02 && d < 0.34) {
                 target = Math.max(target, 0.68 + breath);
               }
-            } else if (emo === "proud") {
-              // Confident cool half-lidded smirk eyes (flat top brow + curved underside)
+            } else if (emo === "proud" || emo === "vpn") {
+              // Confident cool half-lidded eyes (with subtle security shimmer on VPN)
               const flatTop = -0.26;
               const d = Math.hypot(u * 0.95, (v - 0.16) * 1.2);
               if (v >= flatTop && d <= 0.98) {
-                target = Math.max(target, v < flatTop + 0.34 ? 1.0 : 0.88);
+                const vpnWave =
+                  emo === "vpn"
+                    ? 0.78 + 0.22 * Math.sin(t * 5.2 - eIdx * 0.8)
+                    : 1.0;
+                target = Math.max(target, (v < flatTop + 0.34 ? 1.0 : 0.88) * vpnWave);
               }
             } else if (emo === "starry") {
               // Crisp twinkling 4-point diamond stars with long cross rays
@@ -642,6 +674,93 @@ export function DotMatrixFace({
             }
           }
 
+          // ===== MUSIC: GLOWING HEADPHONES + DANCING EQ BARS + FLOATING NOTE =====
+          if (emo === "music") {
+            // Outer headphone ear-cups on left & right matrix borders
+            const inLeftCup = c <= 1 && r >= 2 && r <= rows - 4;
+            const inRightCup = c >= cols - 2 && r >= 2 && r <= rows - 4;
+            if (inLeftCup || inRightCup) {
+              const cupGlow = 0.68 + beatPulse * 0.34;
+              blushTarget = Math.max(blushTarget, cupGlow);
+            }
+            // Delicate headband arc along top row connecting ear-cups
+            if (r === 0 && c >= 2 && c <= cols - 3) {
+              const bandGlow = 0.42 + beatPulse * 0.3;
+              blushTarget = Math.max(blushTarget, bandGlow);
+            }
+            // Mini animated music beat bars hugging inner sides
+            const barSide = c === 3 ? 0 : c === cols - 4 ? 1 : -1;
+            if (barSide !== -1) {
+              const bH = 1.6 + Math.abs(Math.sin(t * 7.8 + barSide * 1.9)) * (rows * 0.36);
+              if (r >= rows - 2 - bH && r <= rows - 2) {
+                blushTarget = Math.max(blushTarget, 0.92);
+              }
+            }
+          }
+
+          // ===== OFFLINE: PULSING SLASHED SIGNAL ICON (RIGHT SIDE) =====
+          if (emo === "offline") {
+            const icx = maxCol * 0.84;
+            const icy = maxRow * 0.56;
+            const dxI = c - icx;
+            const dyI = r - icy;
+            const rad = Math.hypot(dxI, dyI);
+            // Dot at bottom of Wi-Fi
+            const isBaseDot = Math.hypot(dxI, dyI - 2.1) < 0.78;
+            // Two broken arcs
+            const inArc1 = dyI < 0.9 && Math.abs(rad - 2.1) < 0.55 && Math.abs(dxI) < 2.2;
+            const inArc2 = dyI < 0.2 && Math.abs(rad - 3.6) < 0.52 && Math.abs(dxI) < 3.4;
+            // Diagonal amber/rose slash line
+            const onSlash = Math.abs(dxI + dyI - 0.1) < 0.62 && Math.abs(dxI) < 2.9 && Math.abs(dyI) < 2.9;
+            if (onSlash) {
+              blushTarget = Math.max(blushTarget, 0.72 + Math.abs(Math.sin(t * 4.4)) * 0.28);
+            } else if (isBaseDot || inArc1 || inArc2) {
+              target = Math.max(target, 0.28 + 0.18 * Math.sin(t * 3.0));
+            }
+          }
+
+          // ===== ONLINE: ASCENDING 3-BAR SIGNAL WAVE (RIGHT SIDE) =====
+          if (emo === "online") {
+            const baseX = Math.round(maxCol * 0.76);
+            const barIdx = c === baseX ? 0 : c === baseX + 2 ? 1 : c === baseX + 4 ? 2 : -1;
+            if (barIdx !== -1) {
+              const topRow = maxRow - 2 - (barIdx + 1) * 1.9;
+              if (r >= topRow && r <= maxRow - 2) {
+                const wave = 0.55 + 0.45 * Math.max(0, Math.sin(t * 6.4 - barIdx * 1.05));
+                target = Math.max(target, wave);
+              }
+            }
+          }
+
+          // ===== VPN: ANIMATED SECURITY SHIELD (RIGHT SIDE) =====
+          if (emo === "vpn") {
+            const scx = maxCol * 0.84;
+            const scy = maxRow * 0.48;
+            const sx = (c - scx) / 2.6;
+            const sy = (r - scy) / 3.2;
+            const inShield =
+              sy >= -0.9 &&
+              sy <= 1.05 &&
+              Math.abs(sx) <= (sy < 0.1 ? 0.95 : Math.max(0.05, 0.95 * (1 - (sy - 0.1) / 0.98)));
+            const isBorder =
+              inShield &&
+              (Math.abs(sy + 0.9) < 0.28 ||
+                Math.abs(
+                  Math.abs(sx) -
+                    (sy < 0.1 ? 0.95 : Math.max(0.05, 0.95 * (1 - (sy - 0.1) / 0.98))),
+                ) < 0.36);
+            const isCheck =
+              inShield &&
+              Math.hypot(sx, sy - 0.02) < 0.36;
+            const shimmerPos = ((t * 1.1) % 1.4) - 0.2;
+            const onShimmer = Math.abs((r / maxRow) - shimmerPos) < 0.16;
+            if (isBorder) {
+              target = Math.max(target, onShimmer ? 1.0 : 0.78);
+            } else if (isCheck) {
+              blushTarget = Math.max(blushTarget, 0.95);
+            }
+          }
+
           // ===== BLUSHING CHEEKS (square dot-space ovals) =====
           if (shouldBlush) {
             const pulse =
@@ -702,7 +821,18 @@ export function DotMatrixFace({
               if (Math.abs(mdy - wY) < 0.38 && Math.abs(mdx) <= 0.95) {
                 target = Math.max(target, 0.9);
               }
-            } else if (emo === "happy" || emo === "excited" || emo === "wink" || emo === "love") {
+            } else if (emo === "music") {
+              // Rhythmic stereo music visualizer mouth synced to beat!
+              const barWave =
+                0.28 +
+                0.78 *
+                  Math.abs(Math.sin(t * 9.5 + mdx * 3.8)) *
+                  (0.65 + beatPulse * 0.45) *
+                  (1 - mdx * mdx * 0.4);
+              if (Math.abs(mdy) <= barWave && Math.abs(mdx) <= 1.0) {
+                target = Math.max(target, 0.88 + beatPulse * 0.12);
+              }
+            } else if (emo === "happy" || emo === "excited" || emo === "wink" || emo === "love" || emo === "online") {
               // Clean smiling '◡' arc
               const bounce = emo === "excited" ? Math.sin(t * 8.5) * 0.14 : 0;
               const smileY = 0.36 + bounce - mdx * mdx * 0.76;
@@ -714,17 +844,17 @@ export function DotMatrixFace({
               if (Math.abs(mdy - mdx * 0.38) < 0.38 && Math.abs(mdx) <= 0.85) {
                 target = Math.max(target, 0.94);
               }
-            } else if (emo === "error") {
-              // Soft worried frown arc '︵'
+            } else if (emo === "error" || emo === "offline") {
+              // Soft worried / disconnected frown arc '︵'
               const frownY = -0.26 + mdx * mdx * 0.7 + Math.sin(t * 10 + mdx * 3) * 0.05;
               if (Math.abs(mdy - frownY) < 0.38 && Math.abs(mdx) <= 0.95) {
-                target = Math.max(target, 0.94);
+                target = Math.max(target, 0.9);
               }
             } else if (emo === "sleepy") {
               // Tiny peaceful breathing oval
               const d = Math.hypot((c - faceCenterX) / 1.05, (r - mouthYDot) / (0.65 + Math.sin(t * 1.5) * 0.2));
               if (d < 1.0) target = Math.max(target, 0.62);
-            } else if (emo === "proud") {
+            } else if (emo === "proud" || emo === "vpn") {
               // Charming confident side smirk
               const smirkY = 0.26 - mdx * 0.32 - mdx * mdx * 0.3;
               if (Math.abs(mdy - smirkY) < 0.38 && mdx > -0.75 && mdx < 1.02) {

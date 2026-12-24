@@ -31,6 +31,8 @@ export interface DesktopDownloadStatus {
   downloadedMB: number;
   totalMB: number;
   speedMBs: number;
+  resumed?: boolean;
+  sha256?: string;
   done: boolean;
   error: string;
   savedPath: string;
@@ -43,6 +45,56 @@ export interface DesktopLocalFile {
   isPartial?: boolean;
   expectedMB?: number;
   kind?: "stt" | "tts" | "bin" | "partial";
+}
+
+export interface DesktopDisplayInfo {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface DesktopUpdaterStatus {
+  state: "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error";
+  currentVersion: string;
+  latestVersion?: string;
+  percent?: number;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  message?: string;
+}
+
+export interface DesktopDiagnostics {
+  appName: string;
+  appVersion: string;
+  platform: string;
+  osRelease: string;
+  arch: string;
+  electronVersion: string;
+  cpuModel: string;
+  cpuCores: number;
+  ramTotalGB: number;
+  ramFreeGB: number;
+  displayCount: number;
+  primaryScaleFactor: number;
+  autoStart: boolean;
+  safeStorageAvailable: boolean;
+  lastError: string;
+  recentEvents: string[];
+}
+
+export interface DesktopMediaStatus {
+  playing: boolean;
+  title?: string;
+  artist?: string;
+  app?: string;
+}
+
+export interface DesktopNetworkStatus {
+  vpnConnected: boolean;
+  vpnAdapter?: string;
 }
 
 export interface AvaFlowDesktopBridge {
@@ -66,16 +118,20 @@ export interface AvaFlowDesktopBridge {
     modelId: string,
     mirrorMode?: "hf" | "mirror" | "custom",
     customUrl?: string,
-  ) => Promise<{ ok: boolean; error?: string; savedPath?: string }>;
+    bandwidthKBps?: number,
+    expectedSha256?: string,
+  ) => Promise<{ ok: boolean; error?: string; savedPath?: string; sha256?: string; resumed?: boolean }>;
   startTtsModelDownload?: (
     ttsModelId: string,
     mirrorMode?: "hf" | "mirror" | "custom",
     customUrl?: string,
-  ) => Promise<{ ok: boolean; error?: string; savedPath?: string }>;
+    bandwidthKBps?: number,
+  ) => Promise<{ ok: boolean; error?: string; savedPath?: string; sha256?: string }>;
   downloadLocalPack: (
     modelId: string,
     mirrorMode?: "hf" | "mirror" | "custom",
     customUrl?: string,
+    bandwidthKBps?: number,
   ) => Promise<{ ok: boolean; error?: string; steps?: string[] }>;
   installWhisperEngine: () => Promise<{ ok: boolean; error?: string; bin?: string }>;
   deleteModelFile: (filePath: string) => Promise<{ ok: boolean; freedMB?: number; error?: string }>;
@@ -83,6 +139,8 @@ export interface AvaFlowDesktopBridge {
   deleteAllLocalModels?: () => Promise<{ ok: boolean; count?: number; freedMB?: number; error?: string }>;
   deleteAllLocalPacks: () => Promise<{ ok: boolean; freedMB?: number; error?: string }>;
   cancelDownload: () => Promise<void>;
+  setBandwidthLimit?: (kbps: number) => Promise<{ ok: boolean; kbps: number }>;
+  verifyFileSha256?: (filePath: string) => Promise<{ ok: boolean; sha256?: string; error?: string }>;
   onDownloadProgress: (cb: (status: DesktopDownloadStatus) => void) => () => void;
   onToggleRecord: (cb: () => void) => () => void;
   getStartAtLogin?: () => Promise<boolean>;
@@ -90,22 +148,49 @@ export interface AvaFlowDesktopBridge {
   typeTextIntoActiveApp?: (
     text: string,
     options?: { restoreClipboard?: boolean; trailingSpace?: boolean },
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; method?: string; targetTitle?: string; error?: string }>;
+  rememberForegroundWindow?: () => Promise<void>;
   getRulesConfig?: () => Promise<{
     excludedApps: string[];
     autoHideFullscreen: boolean;
     manualPaused: boolean;
     hiddenByApp: string;
+    hiddenByFullscreen?: boolean;
   }>;
   setRulesConfig?: (cfg: {
     excludedApps?: string[];
     autoHideFullscreen?: boolean;
     manualPaused?: boolean;
-  }) => Promise<{ ok: boolean; hiddenByApp?: string; error?: string }>;
+  }) => Promise<{ ok: boolean; hiddenByApp?: string; hiddenByFullscreen?: boolean; error?: string }>;
   listRunningApps?: () => Promise<string[]>;
   onRulesStatus?: (
-    cb: (status: { hiddenByApp: string; manualPaused: boolean }) => void,
+    cb: (status: { hiddenByApp: string; hiddenByFullscreen?: boolean; manualPaused: boolean }) => void,
   ) => () => void;
+  // OS-level encrypted API key storage (Windows DPAPI via Electron safeStorage)
+  getSecurityStatus?: () => Promise<{ available: boolean; encrypted: boolean; backend: string }>;
+  loadSecrets?: () => Promise<{ customBearerToken: string; ttsToken: string }>;
+  saveSecrets?: (secrets: { customBearerToken?: string; ttsToken?: string }) => Promise<{ ok: boolean; encrypted?: boolean; error?: string }>;
+  clearSecrets?: () => Promise<{ ok: boolean }>;
+  // GitHub Auto-Updater
+  checkForUpdates?: () => Promise<DesktopUpdaterStatus>;
+  downloadUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  installUpdate?: () => Promise<void>;
+  setAutoUpdate?: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
+  onUpdaterStatus?: (cb: (status: DesktopUpdaterStatus) => void) => () => void;
+  // Multi-monitor & DPI management
+  listDisplays?: () => Promise<DesktopDisplayInfo[]>;
+  setTargetDisplay?: (displayId: string) => Promise<{ ok: boolean; displayId: string }>;
+  // Customizable global hotkey
+  getHotkey?: () => Promise<{ accelerator: string; label: string }>;
+  setHotkey?: (accelerator: string) => Promise<{ ok: boolean; accelerator?: string; label?: string; error?: string }>;
+  // Scrubbed diagnostics for support emails
+  getDiagnostics?: () => Promise<DesktopDiagnostics>;
+  logClientEvent?: (level: "info" | "warn" | "error", message: string) => void;
+  // Live ambient system status (media playback & VPN adapter detection)
+  getMediaStatus?: () => Promise<DesktopMediaStatus>;
+  onMediaStatus?: (cb: (status: DesktopMediaStatus) => void) => () => void;
+  getNetworkStatus?: () => Promise<DesktopNetworkStatus>;
+  onNetworkStatus?: (cb: (status: DesktopNetworkStatus) => void) => () => void;
   quitApp: () => void;
 }
 

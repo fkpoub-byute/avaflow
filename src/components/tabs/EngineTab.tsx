@@ -239,7 +239,7 @@ export function EngineTab({
     const sample =
       config.language === "en-US"
         ? "Hello! AvaFlow text to speech is working properly."
-        : "سلام! سرویس تبدیل متن به صوت آوا آیسلند با موفقیت فعال است.";
+        : "سلام! سرویس تبدیل متن به صوت آوا فلو با موفقیت فعال است.";
     try {
       const synth = await synthesizeSpeechWithConfig(sample, config);
       if (synth.mode === "browser") {
@@ -740,9 +740,16 @@ export function EngineTab({
               type="text"
               value={config.glossary}
               onChange={(e) => onChange({ glossary: e.target.value })}
-              placeholder="واژه‌نامه اختصاصی (با کاما جدا کنید: Whisper, OpenRouter, آوا آیسلند)"
+              placeholder="واژه‌نامه اختصاصی (با کاما جدا کنید: Whisper, OpenRouter, Ava Flow, آوا فلو)"
               className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
             />
+            <div className="flex items-center justify-between gap-2 text-[10.5px] text-emerald-300/90 bg-emerald-500/8 border border-emerald-400/20 rounded-xl px-3 py-1.5">
+              <span>
+                {typeof window !== "undefined" && window.avaflowDesktop?.isDesktop
+                  ? "امنیت کلیدها: کلیدهای API شما در حافظه رمزنگاری‌شده ویندوز (DPAPI) ذخیره می‌شوند و در فایل متنی قرار نمی‌گیرند."
+                  : "امنیت کلیدها: در نسخه دسکتاپ ویندوز، کلیدهای API شما به‌صورت خودکار با رمزنگاری سیستم‌عامل (DPAPI) محافظت می‌شوند."}
+              </span>
+            </div>
           </div>
         </div>
       )}

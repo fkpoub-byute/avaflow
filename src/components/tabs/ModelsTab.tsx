@@ -71,6 +71,7 @@ export function ModelsTab({
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [confirmDeleteModelsOnly, setConfirmDeleteModelsOnly] = useState(false);
   const [installingEngine, setInstallingEngine] = useState(false);
+  const [bandwidthKBps, setBandwidthKBps] = useState<number>(0);
 
   const desktop =
     typeof window !== "undefined" ? window.avaflowDesktop : undefined;
@@ -204,7 +205,7 @@ export function ModelsTab({
 
   const handleDownloadPack = async (modelId: string) => {
     if (!desktop) return;
-    const res = await desktop.downloadLocalPack(modelId, mirrorMode, customMirrorUrl);
+    const res = await desktop.downloadLocalPack(modelId, mirrorMode, customMirrorUrl, bandwidthKBps);
     if (res.ok) {
       showNotice(res.steps?.join(" · ") || "پکیج کامل با موفقیت نصب شد.", "ok");
     } else {
@@ -215,9 +216,14 @@ export function ModelsTab({
 
   const handleDownloadSttModel = async (modelId: string) => {
     if (!desktop) return;
-    const res = await desktop.startModelDownload(modelId, mirrorMode, customMirrorUrl);
+    const res = await desktop.startModelDownload(modelId, mirrorMode, customMirrorUrl, bandwidthKBps);
     if (res.ok) {
-      showNotice("مدل صوت به متن با موفقیت دانلود شد.", "ok");
+      showNotice(
+        res.sha256
+          ? `مدل صوت به متن با موفقیت دانلود و تایید اصالت شد (SHA-256: ${res.sha256.slice(0, 12)}...).`
+          : "مدل صوت به متن با موفقیت دانلود شد.",
+        "ok",
+      );
     } else {
       showNotice(`خطا در دانلود مدل: ${res.error || "دانلود ناموفق بود."}`, "err");
     }
@@ -226,7 +232,7 @@ export function ModelsTab({
 
   const handleDownloadTtsModel = async (ttsModelId: string) => {
     if (!desktop?.startTtsModelDownload) return;
-    const res = await desktop.startTtsModelDownload(ttsModelId, mirrorMode, customMirrorUrl);
+    const res = await desktop.startTtsModelDownload(ttsModelId, mirrorMode, customMirrorUrl, bandwidthKBps);
     if (res.ok) {
       showNotice("مدل متن به صوت با موفقیت دانلود شد.", "ok");
     } else {
@@ -685,6 +691,43 @@ export function ModelsTab({
             className="w-full rounded-xl bg-white/[0.04] border border-white/[0.1] px-3 py-1.5 text-[11px] font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
           />
         )}
+
+        {/* Bandwidth limit & Resume / SHA-256 verification strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.025] border border-white/[0.07] px-3 py-2 text-[11px]">
+          <div className="flex flex-col">
+            <span className="text-zinc-200 font-medium">مدیریت پهنای باند و ادامه دانلود</span>
+            <span className="text-[10px] text-zinc-500">
+              ادامه خودکار دانلودهای ناقص (HTTP Range) + تایید اصالت SHA-256 پس از اتمام
+            </span>
+          </div>
+          <div className="flex items-center gap-1 flex-wrap">
+            {[
+              { label: "نامحدود", kbps: 0 },
+              { label: "256 KB/s", kbps: 256 },
+              { label: "512 KB/s", kbps: 512 },
+              { label: "1 MB/s", kbps: 1024 },
+              { label: "2 MB/s", kbps: 2048 },
+              { label: "5 MB/s", kbps: 5120 },
+            ].map((opt) => (
+              <button
+                key={opt.kbps}
+                type="button"
+                onClick={() => {
+                  setBandwidthKBps(opt.kbps);
+                  desktop?.setBandwidthLimit?.(opt.kbps).catch(() => {});
+                }}
+                dir="ltr"
+                className={`rounded-lg px-2 py-0.5 text-[10px] font-mono border transition-colors cursor-pointer ${
+                  bandwidthKBps === opt.kbps
+                    ? "bg-zinc-100 text-zinc-950 border-transparent font-semibold"
+                    : "bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Active in-app download bar (Electron desktop only) */}
@@ -694,6 +737,7 @@ export function ModelsTab({
             <span className="font-mono text-zinc-100 truncate" dir="ltr">
               {dlState.stepLabel ? `${dlState.stepLabel} — ` : ""}
               {dlState.fileName}
+              {dlState.resumed ? " (ادامه از بخش قبل)" : ""}
             </span>
             {dlState.active ? (
               <button
@@ -705,7 +749,9 @@ export function ModelsTab({
                 <span>لغو</span>
               </button>
             ) : dlState.done ? (
-              <span className="text-emerald-300 shrink-0">تکمیل شد</span>
+              <span className="text-emerald-300 shrink-0">
+                تکمیل و تایید شد
+              </span>
             ) : (
               <span className="text-rose-300 shrink-0">{dlState.error}</span>
             )}
@@ -725,6 +771,11 @@ export function ModelsTab({
                 <span>{dlState.speedMBs} MB/s</span>
               </div>
             </>
+          )}
+          {dlState.done && dlState.sha256 && (
+            <div className="text-[10px] font-mono text-emerald-300/80 truncate" dir="ltr">
+              SHA-256 Verified: {dlState.sha256}
+            </div>
           )}
         </div>
       )}

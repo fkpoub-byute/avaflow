@@ -4,22 +4,32 @@ import {
   ExternalLink,
   FolderArchive,
   Gamepad2,
+  Headphones,
   Keyboard,
   Layers,
+  Lock,
   Mic,
+  Monitor,
   PauseCircle,
   Plus,
   Power,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
+  Wifi,
   X,
 } from "lucide-react";
 import type { AppearanceConfig, EngineConfig } from "../../types/app";
+import type { DesktopDisplayInfo, DesktopUpdaterStatus } from "../../types/desktop";
+import { APP_VERSION, GITHUB_REPO_URL } from "../../utils/diagnostics";
 
 interface WindowsTabProps {
   appearance: AppearanceConfig;
   engine: EngineConfig;
   onAppearanceChange: (patch: Partial<AppearanceConfig>) => void;
+  onOpenOnboarding?: () => void;
+  onOpenInfo?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -35,10 +45,50 @@ const COMMON_GAME_PRESETS = [
   { exe: "vlc.exe", label: "VLC" },
 ];
 
-export function WindowsTab({ appearance, onAppearanceChange, onNotify }: WindowsTabProps) {
-  const [downloading, setDownloading] = useState(false);
+const HOTKEY_PRESETS = [
+  { accel: "CommandOrControl+Space", label: "Ctrl + Space" },
+  { accel: "CommandOrControl+Shift+Space", label: "Ctrl + Shift + Space" },
+  { accel: "Alt+Space", label: "Alt + Space" },
+  { accel: "CommandOrControl+Alt+V", label: "Ctrl + Alt + V" },
+];
+
+function acceleratorFromKeyEvent(e: React.KeyboardEvent): { accel: string; label: string } | null {
+  if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return null;
+  const mods: string[] = [];
+  const labelMods: string[] = [];
+  if (e.ctrlKey || e.metaKey) {
+    mods.push("CommandOrControl");
+    labelMods.push("Ctrl");
+  }
+  if (e.altKey) {
+    mods.push("Alt");
+    labelMods.push("Alt");
+  }
+  if (e.shiftKey) {
+    mods.push("Shift");
+    labelMods.push("Shift");
+  }
+  if (mods.length === 0) return null;
+
+  let key = e.code.replace(/^Key/, "").replace(/^Digit/, "");
+  if (e.code === "Space") key = "Space";
+  else if (e.code.startsWith("F") && e.code.length <= 3) key = e.code;
+  else if (key.length > 1) return null;
+
+  return {
+    accel: [...mods, key].join("+"),
+    label: [...labelMods, key].join(" + "),
+  };
+}
+
+export function WindowsTab({
+  appearance,
+  onAppearanceChange,
+  onOpenOnboarding,
+  onOpenInfo,
+  onNotify,
+}: WindowsTabProps) {
   const [downloaded, setDownloaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [autoStart, setAutoStart] = useState(false);
   const [autoStartBusy, setAutoStartBusy] = useState(false);
   const [autoStartError, setAutoStartError] = useState<string | null>(null);
@@ -47,35 +97,66 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
   const [runningApps, setRunningApps] = useState<string[]>([]);
   const [loadingApps, setLoadingApps] = useState(false);
   const [hiddenByApp, setHiddenByApp] = useState<string | null>(null);
+  const [hiddenByFullscreen, setHiddenByFullscreen] = useState(false);
   const [typeTesting, setTypeTesting] = useState(false);
+
+  // Hotkey recorder
+  const [recordingHotkey, setRecordingHotkey] = useState(false);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+
+  // Displays & DPI
+  const [displays, setDisplays] = useState<DesktopDisplayInfo[]>([]);
+
+  // Security status
+  const [secBackend, setSecBackend] = useState<string>("");
+
+  // GitHub auto-updater
+  const [updater, setUpdater] = useState<DesktopUpdaterStatus>({
+    state: "idle",
+    currentVersion: APP_VERSION,
+  });
 
   const isDesktop =
     typeof window !== "undefined" && Boolean(window.avaflowDesktop?.isDesktop);
 
   const excludedApps = appearance.excludedApps ?? [];
   const islandPaused = Boolean(appearance.islandPaused);
+  const autoHideFullscreen = Boolean(appearance.autoHideFullscreen);
   const autoTypeEnabled = appearance.autoTypeEnabled ?? true;
   const autoTypeRestoreClipboard = appearance.autoTypeRestoreClipboard ?? true;
   const autoTypeTrailingSpace = appearance.autoTypeTrailingSpace ?? true;
+  const autoUpdateEnabled = appearance.autoUpdateEnabled ?? true;
+  const detectMusic = appearance.detectMusic ?? true;
+  const detectNetworkVpn = appearance.detectNetworkVpn ?? true;
+  const targetDisplayId = appearance.targetDisplayId || "primary";
 
   useEffect(() => {
     if (!isDesktop || !window.avaflowDesktop) return;
     const bridge = window.avaflowDesktop;
     let cancelled = false;
-    if (bridge.getStartAtLogin) {
-      bridge
-        .getStartAtLogin()
-        .then((enabled) => {
-          if (!cancelled) setAutoStart(Boolean(enabled));
-        })
-        .catch(() => {});
-    }
+    bridge.getStartAtLogin?.().then((enabled) => {
+      if (!cancelled) setAutoStart(Boolean(enabled));
+    }).catch(() => {});
+    bridge.listDisplays?.().then((list) => {
+      if (!cancelled && Array.isArray(list)) setDisplays(list);
+    }).catch(() => {});
+    bridge.getSecurityStatus?.().then((s) => {
+      if (!cancelled && s) setSecBackend(s.encrypted ? s.backend : "unavailable");
+    }).catch(() => {});
+
     const unsubRules = bridge.onRulesStatus?.((status) => {
-      if (!cancelled) setHiddenByApp(status.hiddenByApp || null);
+      if (!cancelled) {
+        setHiddenByApp(status.hiddenByApp || null);
+        setHiddenByFullscreen(Boolean(status.hiddenByFullscreen));
+      }
+    });
+    const unsubUpd = bridge.onUpdaterStatus?.((st) => {
+      if (!cancelled && st) setUpdater(st);
     });
     return () => {
       cancelled = true;
       unsubRules?.();
+      unsubUpd?.();
     };
   }, [isDesktop]);
 
@@ -97,7 +178,7 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
     }
     onAppearanceChange({ excludedApps: [...excludedApps, normalized] });
     setNewAppInput("");
-    onNotify?.(`آیسلند هنگام اجرای ${normalized} مخفی می‌شود`);
+    onNotify?.(`آوا فلو هنگام اجرای ${normalized} مخفی می‌شود`);
   };
 
   const removeExcludedApp = (exe: string) => {
@@ -129,7 +210,7 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
   const handleTestAutoType = () => {
     const typeFn = window.avaflowDesktop?.typeTextIntoActiveApp;
     if (!typeFn) {
-      onNotify?.("تایپ مستقیم داخل Word و برنامه‌ها در نسخه دسکتاپ ویندوز (.EXE) کار می‌کند");
+      onNotify?.("تزریق مستقیم داخل Word و برنامه‌ها در نسخه دسکتاپ ویندوز (.EXE) کار می‌کند");
       return;
     }
     if (typeTesting) return;
@@ -137,21 +218,104 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
     onNotify?.("تا ۲.۵ ثانیه آینده داخل Word یا Notepad کلیک کنید...");
     window.setTimeout(async () => {
       try {
-        const res = await typeFn("سلام! تست تایپ مستقیم آوا آیسلند موفق بود.", {
+        const res = await typeFn("سلام! تست تزریق مستقیم آوا فلو (Ava Flow) موفق بود.", {
           restoreClipboard: autoTypeRestoreClipboard,
           trailingSpace: autoTypeTrailingSpace,
         });
         if (res?.ok) {
-          onNotify?.("متن تست با موفقیت در برنامه فعال تایپ شد");
+          onNotify?.("متن تست با موفقیت در برنامه فعال تزریق شد");
         } else {
-          onNotify?.(res?.error || "خطا در تایپ مستقیم در برنامه فعال");
+          onNotify?.(res?.error || "خطا در تزریق مستقیم در برنامه فعال");
         }
       } catch {
-        onNotify?.("خطا در تایپ مستقیم در برنامه فعال");
+        onNotify?.("خطا در تزریق مستقیم در برنامه فعال");
       } finally {
         setTypeTesting(false);
       }
     }, 2500);
+  };
+
+  const applyHotkey = async (accel: string, label: string) => {
+    setHotkeyError(null);
+    const bridge = window.avaflowDesktop;
+    if (bridge?.setHotkey) {
+      const res = await bridge.setHotkey(accel);
+      if (!res?.ok) {
+        const msg = res?.error || "این میانبر با برنامه دیگری تداخل دارد.";
+        setHotkeyError(msg);
+        onNotify?.(msg);
+        return;
+      }
+      onAppearanceChange({
+        hotkeyAccelerator: res.accelerator || accel,
+        hotkeyLabel: res.label || label,
+      });
+      onNotify?.(`میانبر سراسری به ${res.label || label} تغییر یافت`);
+    } else {
+      onAppearanceChange({ hotkeyAccelerator: accel, hotkeyLabel: label });
+      onNotify?.(`میانبر روی ${label} ذخیره شد (در نسخه ویندوز به‌صورت سراسری ثبت می‌شود)`);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setUpdater((prev) => ({ ...prev, state: "checking", message: "در حال بررسی مخزن GitHub..." }));
+    const bridge = window.avaflowDesktop;
+    if (bridge?.checkForUpdates) {
+      try {
+        const res = await bridge.checkForUpdates();
+        if (res) setUpdater(res);
+      } catch {
+        setUpdater({
+          state: "error",
+          currentVersion: APP_VERSION,
+          message: "خطا در ارتباط با سرور به‌روزرسانی GitHub.",
+        });
+      }
+      return;
+    }
+
+    // Web preview check via GitHub Releases public API
+    try {
+      const resp = await fetch("https://api.github.com/repos/fkpoub-byute/avaflow/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (resp.status === 404) {
+        setUpdater({
+          state: "not-available",
+          currentVersion: APP_VERSION,
+          releaseUrl: `${GITHUB_REPO_URL}/releases`,
+          message: "هنوز Release منتشرشده‌ای در مخزن GitHub ثبت نشده است (نسخه فعلی به‌روز است).",
+        });
+        return;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json() as { tag_name?: string; html_url?: string; body?: string };
+      const latest = String(data.tag_name || "").replace(/^v/i, "");
+      if (latest && latest !== APP_VERSION) {
+        setUpdater({
+          state: "available",
+          currentVersion: APP_VERSION,
+          latestVersion: latest,
+          releaseUrl: data.html_url || `${GITHUB_REPO_URL}/releases`,
+          releaseNotes: (data.body || "").slice(0, 300),
+          message: `نسخه جدید v${latest} در مخزن GitHub موجود است.`,
+        });
+      } else {
+        setUpdater({
+          state: "not-available",
+          currentVersion: APP_VERSION,
+          releaseUrl: data.html_url || `${GITHUB_REPO_URL}/releases`,
+          message: `نسخه فعلی (v${APP_VERSION}) آخرین نسخه منتشرشده است.`,
+        });
+      }
+    } catch {
+      setUpdater({
+        state: "error",
+        currentVersion: APP_VERSION,
+        releaseUrl: `${GITHUB_REPO_URL}/releases`,
+        message: "امکان بررسی مستقیم GitHub وجود ندارد؛ اتصال اینترنت یا آدرس مخزن را بررسی کنید.",
+      });
+    }
   };
 
   const handleToggleAutoStart = async () => {
@@ -180,64 +344,118 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
     }
   };
 
-  const handleDownloadPackage = async () => {
-    setDownloading(true);
-    setError(null);
-    setDownloaded(false);
-    try {
-      const res = await fetch("/api/export/windows-package");
-      if (!res.ok) {
-        const raw = await res.text().catch(() => "");
-        let serverMsg = "";
-        try {
-          const parsed = JSON.parse(raw) as { error?: string };
-          serverMsg = parsed.error || "";
-        } catch {
-          serverMsg = "";
-        }
-        throw new Error(
-          serverMsg || `خطا در آماده‌سازی فایل نصب ویندوز (کد ${res.status}).`,
-        );
-      }
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
-      if (!ct.includes("zip") && !ct.includes("octet-stream")) {
-        throw new Error("پاسخ سرور فایل ZIP معتبر نبود. لطفاً صفحه را رفرش کنید و دوباره امتحان کنید.");
-      }
-      const blob = await res.blob();
-      if (blob.size < 1000) {
-        throw new Error("فایل دانلودشده ناقص است. دوباره تلاش کنید.");
-      }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "AvaFlow-Windows-Desktop.zip";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      setDownloaded(true);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "خطا در دانلود پکیج دسکتاپ ویندوز.",
-      );
-    } finally {
-      setDownloading(false);
-    }
+  const handleDownloadStart = () => {
+    setDownloaded(true);
+    onNotify?.("دانلود پکیج ویندوز (AvaFlow-Windows-Desktop.zip) آغاز شد");
+    window.setTimeout(() => setDownloaded(false), 4500);
   };
 
-  const sharedRulesSection = (
-    <>
-      {/* Direct Auto-Typing into Word & Any Active App */}
+  const sharedSections = (
+    <div className="space-y-3.5">
+      {/* 1. GitHub Auto-Updater */}
+      <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <RefreshCw
+              className={`h-4 w-4 text-sky-400 shrink-0 ${
+                updater.state === "checking" || updater.state === "downloading" ? "animate-spin" : ""
+              }`}
+            />
+            <div>
+              <div className="text-xs font-semibold text-zinc-100">
+                به‌روزرسانی خودکار از GitHub
+              </div>
+              <div className="text-[11px] text-zinc-400 font-mono" dir="ltr">
+                github.com/fkpoub-byute/avaflow · v{APP_VERSION}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !autoUpdateEnabled;
+                onAppearanceChange({ autoUpdateEnabled: next });
+                window.avaflowDesktop?.setAutoUpdate?.(next).catch(() => {});
+                onNotify?.(next ? "آپدیت خودکار فعال شد" : "آپدیت خودکار غیرفعال شد");
+              }}
+              className={`rounded-xl px-2.5 py-1.5 text-[11px] font-medium border transition-colors cursor-pointer ${
+                autoUpdateEnabled
+                  ? "bg-emerald-500/20 border-emerald-400/35 text-emerald-100"
+                  : "bg-white/[0.04] border-white/[0.1] text-zinc-300"
+              }`}
+            >
+              {autoUpdateEnabled ? "خودکار: روشن" : "خودکار: خاموش"}
+            </button>
+            <button
+              type="button"
+              onClick={handleCheckUpdates}
+              disabled={updater.state === "checking" || updater.state === "downloading"}
+              className="rounded-xl bg-zinc-100 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-white transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {updater.state === "checking" ? "در حال بررسی..." : "بررسی نسخه جدید"}
+            </button>
+          </div>
+        </div>
+
+        {updater.message && (
+          <div
+            className={`rounded-xl px-3 py-2 text-[11px] border flex flex-wrap items-center justify-between gap-2 ${
+              updater.state === "available" || updater.state === "downloaded"
+                ? "bg-emerald-500/12 border-emerald-400/30 text-emerald-100"
+                : updater.state === "error"
+                  ? "bg-rose-500/10 border-rose-400/25 text-rose-200"
+                  : "bg-white/[0.03] border-white/[0.07] text-zinc-300"
+            }`}
+          >
+            <span>{updater.message}</span>
+            <div className="flex items-center gap-1.5">
+              {updater.state === "available" && isDesktop && window.avaflowDesktop?.downloadUpdate && (
+                <button
+                  type="button"
+                  onClick={() => window.avaflowDesktop?.downloadUpdate?.()}
+                  className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-zinc-950 cursor-pointer"
+                >
+                  دانلود و نصب خودکار
+                </button>
+              )}
+              {updater.state === "downloaded" && isDesktop && (
+                <button
+                  type="button"
+                  onClick={() => window.avaflowDesktop?.installUpdate?.()}
+                  className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-zinc-950 cursor-pointer"
+                >
+                  راه‌اندازی مجدد و نصب
+                </button>
+              )}
+              {updater.releaseUrl && (
+                <a
+                  href={updater.releaseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] px-2 py-1 text-[10.5px] text-zinc-100 hover:bg-white/[0.15]"
+                >
+                  <span>مشاهده</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Smart Direct Auto-Injection (Win32 SendInput) */}
       <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Keyboard className="h-4 w-4 text-emerald-400 shrink-0" />
             <div>
               <div className="text-xs font-semibold text-zinc-100">
-                تایپ مستقیم در Word و برنامه‌های فعال
+                تزریق مستقیم و هوشمند متن در Word و برنامه‌های فعال
               </div>
               <div className="text-[11px] text-zinc-400">
-                متن تبدیل‌شده بدون نیاز به کپی و پیست، دقیقاً در محل نشانگر برنامه باز تایپ می‌شود
+                با ذخیره پنجره فعال قبلی و ارسال Win32 SendInput (بدون نیاز به کپی/پیست دستی و بدون تاخیر)
               </div>
             </div>
           </div>
@@ -266,7 +484,7 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
                 : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
             }`}
           >
-            <span className="truncate">بازگردانی کلیپ‌بورد قبلی پس از تایپ</span>
+            <span className="truncate">بازگردانی کلیپ‌بورد قبلی پس از تزریق</span>
             <span className="font-mono text-[10px] shrink-0">
               {autoTypeRestoreClipboard ? "روشن" : "خاموش"}
             </span>
@@ -298,51 +516,170 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
             onClick={handleTestAutoType}
             className="rounded-lg bg-white/[0.07] px-2.5 py-1.5 text-[11px] text-zinc-100 hover:bg-white/[0.13] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
-            {typeTesting ? "منتظر کلیک در Word/Notepad..." : "تست تایپ خودکار"}
+            {typeTesting ? "منتظر کلیک در Word/Notepad..." : "تست تزریق مستقیم"}
           </button>
         </div>
       </div>
 
-      {/* Game Mode & App Exclusion Rules */}
+      {/* 3. Custom Global Hotkey & Multi-Monitor / DPI */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-zinc-100">میانبر سراسری (ضد تداخل)</div>
+            <span dir="ltr" className="rounded-md bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-mono text-zinc-100">
+              {appearance.hotkeyLabel}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setHotkeyError(null);
+              setRecordingHotkey((v) => !v);
+            }}
+            onKeyDown={(e) => {
+              if (!recordingHotkey) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                setRecordingHotkey(false);
+                return;
+              }
+              const parsed = acceleratorFromKeyEvent(e);
+              if (parsed) {
+                setRecordingHotkey(false);
+                applyHotkey(parsed.accel, parsed.label);
+              }
+            }}
+            className={`w-full rounded-xl py-2 px-3 text-[11px] font-medium border transition-colors cursor-pointer ${
+              recordingHotkey
+                ? "bg-amber-500/20 border-amber-400/45 text-amber-100"
+                : "bg-white/[0.05] border-white/[0.1] text-zinc-200 hover:bg-white/[0.1]"
+            }`}
+          >
+            {recordingHotkey ? "ترکیب کلید جدید را فشار دهید (Esc انصراف)" : "ضبط میانبر دلخواه"}
+          </button>
+
+          <div className="flex flex-wrap gap-1">
+            {HOTKEY_PRESETS.map((p) => (
+              <button
+                key={p.accel}
+                type="button"
+                dir="ltr"
+                onClick={() => applyHotkey(p.accel, p.label)}
+                className={`rounded-md px-2 py-0.5 text-[10px] font-mono border cursor-pointer ${
+                  appearance.hotkeyLabel === p.label
+                    ? "bg-zinc-100 text-zinc-950 border-transparent"
+                    : "bg-white/[0.03] text-zinc-400 border-white/[0.08] hover:text-white"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {hotkeyError && (
+            <div className="text-[10.5px] text-rose-300">{hotkeyError}</div>
+          )}
+        </div>
+
+        <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+            <Monitor className="h-4 w-4 text-sky-400 shrink-0" />
+            <span>چند مانیتور و مقیاس DPI</span>
+          </div>
+          <div className="space-y-1.5">
+            {[
+              { id: "primary", label: "مانیتور اصلی سیستم" },
+              { id: "cursor", label: "مانیتوری که ماوس روی آن است" },
+              ...displays.map((d) => ({
+                id: d.id,
+                label: `${d.label} (${d.width}×${d.height} · ${Math.round(d.scaleFactor * 100)}%)`,
+              })),
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  onAppearanceChange({ targetDisplayId: opt.id });
+                  window.avaflowDesktop?.setTargetDisplay?.(opt.id).catch(() => {});
+                  onNotify?.(`نمایشگر هدف روی «${opt.label}» تنظیم شد`);
+                }}
+                className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px] border transition-colors cursor-pointer ${
+                  targetDisplayId === opt.id
+                    ? "bg-white/[0.11] border-white/30 text-zinc-100"
+                    : "bg-white/[0.025] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <span className="truncate">{opt.label}</span>
+                {targetDisplayId === opt.id && <Check className="h-3 w-3 text-emerald-400 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Game Mode, Native Auto-Fullscreen & App Exclusion Rules */}
       <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Gamepad2 className="h-4 w-4 text-sky-400 shrink-0" />
             <div>
               <div className="text-xs font-semibold text-zinc-100">
-                حالت بازی و مخفی‌سازی خودکار در برنامه‌های انتخابی
+                تشخیص خودکار تمام‌صفحه، حالت بازی و برنامه‌های مستثنی
               </div>
               <div className="text-[11px] text-zinc-400">
-                اگر هر یک از برنامه‌ها یا بازی‌های زیر باز باشد، آیسلند تحت هیچ شرایطی نمایش داده نمی‌شود
+                مخفی‌سازی خودکار هنگام بازی، فیلم یا ارائه تمام‌صفحه (با حداقل مصرف CPU) + لیست دستی .exe
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = !islandPaused;
-              onAppearanceChange({ islandPaused: next });
-              onNotify?.(
-                next
-                  ? "حالت بازی (مخفی موقت آیسلند) فعال شد"
-                  : "آیسلند مجدداً فعال شد",
-              );
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
-              islandPaused
-                ? "bg-amber-500/20 border-amber-400/35 text-amber-100"
-                : "bg-white/[0.04] border-white/[0.1] text-zinc-300 hover:bg-white/[0.09]"
-            }`}
-          >
-            <PauseCircle className="h-3.5 w-3.5" />
-            <span>{islandPaused ? "حالت بازی روشن" : "مخفی موقت"}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !autoHideFullscreen;
+                onAppearanceChange({ autoHideFullscreen: next });
+                onNotify?.(
+                  next
+                    ? "تشخیص خودکار تمام‌صفحه (بازی / فیلم / ارائه) فعال شد"
+                    : "تشخیص خودکار تمام‌صفحه غیرفعال شد",
+                );
+              }}
+              className={`rounded-xl px-2.5 py-1.5 text-[11px] font-medium border transition-colors cursor-pointer ${
+                autoHideFullscreen
+                  ? "bg-sky-500/20 border-sky-400/35 text-sky-100"
+                  : "bg-white/[0.04] border-white/[0.1] text-zinc-300"
+              }`}
+            >
+              تمام‌صفحه: {autoHideFullscreen ? "روشن" : "خاموش"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !islandPaused;
+                onAppearanceChange({ islandPaused: next });
+                onNotify?.(
+                  next ? "حالت بازی (مخفی موقت آیسلند) فعال شد" : "آوا فلو مجدداً فعال شد",
+                );
+              }}
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium border transition-colors cursor-pointer ${
+                islandPaused
+                  ? "bg-amber-500/20 border-amber-400/35 text-amber-100"
+                  : "bg-white/[0.04] border-white/[0.1] text-zinc-300 hover:bg-white/[0.09]"
+              }`}
+            >
+              <PauseCircle className="h-3.5 w-3.5" />
+              <span>{islandPaused ? "مخفی موقت روشن" : "مخفی موقت"}</span>
+            </button>
+          </div>
         </div>
 
-        {hiddenByApp && (
+        {(hiddenByApp || hiddenByFullscreen) && (
           <div className="rounded-xl bg-amber-500/12 border border-amber-400/30 px-3 py-2 text-[11px] text-amber-100">
-            آیسلند هم‌اکنون به‌دلیل باز بودن <span dir="ltr" className="font-mono font-semibold">{hiddenByApp}</span> به‌صورت خودکار مخفی است.
+            {hiddenByFullscreen
+              ? "آوا فلو هم‌اکنون به‌دلیل تمام‌صفحه بودن پنجره فعال مخفی است."
+              : <>آوا فلو هم‌اکنون به‌دلیل باز بودن <span dir="ltr" className="font-mono font-semibold">{hiddenByApp}</span> مخفی است.</>}
           </div>
         )}
 
@@ -379,7 +716,6 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           </button>
         </form>
 
-        {/* Active running apps picker (Electron) */}
         {runningApps.length > 0 && (
           <div className="space-y-1.5">
             <div className="text-[10px] text-zinc-400">
@@ -409,7 +745,6 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           </div>
         )}
 
-        {/* Quick game presets */}
         <div className="space-y-1.5">
           <div className="text-[10px] text-zinc-400">افزودن سریع بازی‌ها و برنامه‌های رایج:</div>
           <div className="flex flex-wrap gap-1.5">
@@ -436,11 +771,10 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           </div>
         </div>
 
-        {/* Selected excluded list */}
         <div className="pt-2 border-t border-white/[0.07]">
           {excludedApps.length === 0 ? (
             <div className="text-[11px] text-zinc-500">
-              هنوز برنامه‌ای برای مخفی‌سازی خودکار اضافه نشده است.
+              هنوز برنامه‌ای به لیست دستی اضافه نشده است (تشخیص تمام‌صفحه به‌تنهایی همه بازی‌ها و فیلم‌ها را پوشش می‌دهد).
             </div>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -465,7 +799,120 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           )}
         </div>
       </div>
-    </>
+
+      {/* 5. Live System State Animations (Music, Internet, VPN) */}
+      <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2.5">
+        <div className="text-xs font-semibold text-zinc-100">
+          واکنش زنده به وضعیت سیستم (موسیقی، اینترنت و VPN)
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !detectMusic;
+              onAppearanceChange({ detectMusic: next });
+              onNotify?.(next ? "تشخیص خودکار پخش موسیقی فعال شد" : "تشخیص خودکار موسیقی غیرفعال شد");
+            }}
+            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] border transition-colors cursor-pointer ${
+              detectMusic
+                ? "bg-purple-500/18 border-purple-400/35 text-purple-100"
+                : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0 truncate">
+              <Headphones className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">انیمیشن هدفون و اکولایزر موسیقی</span>
+            </span>
+            <span className="font-mono text-[10px] shrink-0">{detectMusic ? "روشن" : "خاموش"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !detectNetworkVpn;
+              onAppearanceChange({ detectNetworkVpn: next });
+              onNotify?.(
+                next
+                  ? "هشدار قطع/وصل اینترنت و اتصال VPN فعال شد"
+                  : "هشدار وضعیت اینترنت و VPN غیرفعال شد",
+              );
+            }}
+            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] border transition-colors cursor-pointer ${
+              detectNetworkVpn
+                ? "bg-cyan-500/18 border-cyan-400/35 text-cyan-100"
+                : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0 truncate">
+              <Wifi className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">واکنش به قطع/وصل اینترنت و VPN</span>
+            </span>
+            <span className="font-mono text-[10px] shrink-0">{detectNetworkVpn ? "روشن" : "خاموش"}</span>
+          </button>
+        </div>
+        <div className="text-[10.5px] text-zinc-500 leading-relaxed">
+          در نسخه ویندوز (.EXE) پخش رسانه از WinRT و اتصال VPN از آداپتورهای شبکه (WireGuard، OpenVPN، Clash، V2Ray، WARP و...) به‌صورت زنده شناسایی می‌شود.
+        </div>
+      </div>
+
+      {/* 6. Brand Icon & Windows Code Signing */}
+      <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+            <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>آیکون اختصاصی برند و امضای دیجیتال (Code Signing)</span>
+          </div>
+          <span className="text-[10.5px] font-mono text-zinc-400" dir="ltr">
+            icon.ico · SHA-256
+          </span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          فایل‌های <span dir="ltr" className="font-mono text-zinc-200">build/icon.ico</span> و{" "}
+          <span dir="ltr" className="font-mono text-zinc-200">electron/tray.png</span> همراه تنظیمات امضای SHA-256
+          داخل پکیج قرار دارند. برای حذف هشدار SmartScreen ویندوز کافی است گواهی{" "}
+          <span dir="ltr" className="font-mono text-zinc-200">.pfx</span> خود را در GitHub Secrets با نام‌های{" "}
+          <span dir="ltr" className="font-mono text-zinc-200">CSC_LINK</span> و{" "}
+          <span dir="ltr" className="font-mono text-zinc-200">CSC_KEY_PASSWORD</span> ثبت کنید (راهنمای کامل در{" "}
+          <span dir="ltr" className="font-mono text-zinc-200">CODE_SIGNING_GUIDE_FA.txt</span> و اسکریپت تست محلی{" "}
+          <span dir="ltr" className="font-mono text-zinc-200">Sign_SelfTest.ps1</span> داخل ZIP).
+        </p>
+      </div>
+
+      {/* 7. Security, Onboarding & Support quick footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] px-3.5 py-2.5 text-[11px]">
+        <div className="flex items-center gap-2 text-emerald-200">
+          <Lock className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {isDesktop
+              ? secBackend && secBackend !== "unavailable"
+                ? `ذخیره رمزنگاری‌شده کلیدهای API فعال است (${secBackend})`
+                : "ذخیره‌سازی کلیدهای API در حافظه امن سیستم‌عامل"
+              : "کلیدهای API در نسخه دسکتاپ با DPAPI ویندوز رمزنگاری می‌شوند"}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {onOpenOnboarding && (
+            <button
+              type="button"
+              onClick={onOpenOnboarding}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1 text-zinc-200 hover:bg-white/[0.12] cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>راه‌اندازی ۳مرحله‌ای</span>
+            </button>
+          )}
+          {onOpenInfo && (
+            <button
+              type="button"
+              onClick={onOpenInfo}
+              className="rounded-lg bg-white/[0.06] px-2.5 py-1 text-zinc-200 hover:bg-white/[0.12] cursor-pointer"
+            >
+              حریم خصوصی و پشتیبانی
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 
   if (isDesktop && window.avaflowDesktop) {
@@ -476,16 +923,16 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
-              <span>نسخه دسکتاپ ویندوز AvaFlow فعال است</span>
+              <span>نسخه دسکتاپ ویندوز آوا فلو (Ava Flow) فعال است</span>
             </div>
             <span className="text-[11px] font-mono text-zinc-400" dir="ltr">
-              Transparent Overlay
+              v{APP_VERSION} · Overlay
             </span>
           </div>
           <p className="text-[11px] leading-relaxed text-zinc-400">
             شما در حال استفاده از اپلیکیشن واقعی دسکتاپ روی ویندوز هستید.
-            میانبر سراسری <span dir="ltr" className="font-mono text-zinc-200">Ctrl + Space</span> در
-            تمام برنامه‌ها فعال است و آیکون AvaFlow کنار ساعت ویندوز قرار دارد.
+            میانبر سراسری <span dir="ltr" className="font-mono text-zinc-200">{appearance.hotkeyLabel}</span> در
+            تمام برنامه‌ها فعال است و آیکون Ava Flow کنار ساعت ویندوز قرار دارد.
           </p>
         </div>
 
@@ -525,15 +972,7 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           </div>
         )}
 
-        {sharedRulesSection}
-
-        <div className="text-[11px] leading-relaxed text-zinc-400">
-          وضعیت فعلی اجرای خودکار هنگام روشن شدن ویندوز:{" "}
-          <span className={autoStart ? "text-emerald-300 font-medium" : "text-zinc-200 font-medium"}>
-            {autoStart ? "فعال" : "غیرفعال"}
-          </span>{" "}
-          (هماهنگ با منوی راست‌کلیک آیکون کنار ساعت).
-        </div>
+        {sharedSections}
 
         <div className="pt-2 border-t border-white/[0.08]">
           <button
@@ -542,7 +981,7 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
             className="w-full flex items-center justify-center gap-2 rounded-xl bg-rose-500/15 border border-rose-400/25 px-3 py-2 text-xs text-rose-200 hover:bg-rose-500/25 transition-colors cursor-pointer"
           >
             <Power className="h-3.5 w-3.5" />
-            <span>خروج کامل از AvaFlow</span>
+            <span>خروج کامل از Ava Flow</span>
           </button>
         </div>
       </div>
@@ -555,25 +994,25 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
             <Layers className="h-4 w-4 text-emerald-400" />
-            <span>نسخه واقعی دسکتاپ ویندوز (.EXE)</span>
+            <span>نسخه واقعی دسکتاپ ویندوز آوا فلو (Ava Flow .EXE)</span>
           </div>
           <span className="text-[11px] font-mono text-zinc-400" dir="ltr">
-            Electron · NSIS Setup
+            v{APP_VERSION} · NSIS
           </span>
         </div>
         <p className="text-[11px] leading-relaxed text-zinc-400">
-          این پکیج دقیقاً <span className="text-zinc-200 font-medium">همین رابط کاربری واقعی پیش‌نمایش</span> را
-          داخل یک پنجره‌ی کاملاً شفاف، بدون کادر و همیشه در بالای صفحه‌ی ویندوز بسته‌بندی می‌کند.
-          با دانلود و اجرای فایل سازنده، نصاب <span dir="ltr" className="font-mono">AvaFlow-Setup.exe</span> ساخته می‌شود.
+          این پکیج شامل همین رابط کاربری، تایپ مستقیم <span dir="ltr" className="font-mono">Win32 SendInput</span>،
+          رمزنگاری کلیدها (<span dir="ltr" className="font-mono">safeStorage</span>)، تشخیص خودکار تمام‌صفحه،
+          و آپدیت خودکار از مخزن GitHub شماست.
         </p>
       </div>
 
-      {/* Primary One-Click ZIP Download */}
-      <button
-        type="button"
-        onClick={handleDownloadPackage}
-        disabled={downloading}
-        className="w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-3 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors cursor-pointer disabled:opacity-60"
+      <a
+        href="/api/export/windows-package"
+        download="AvaFlow-Windows-Desktop.zip"
+        rel="noopener"
+        onClick={handleDownloadStart}
+        className="w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-3 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors cursor-pointer"
       >
         {downloaded ? (
           <Check className="h-4 w-4 text-emerald-600" />
@@ -581,67 +1020,44 @@ export function WindowsTab({ appearance, onAppearanceChange, onNotify }: Windows
           <FolderArchive className="h-4 w-4" />
         )}
         <span>
-          {downloading
-            ? "در حال بسته‌بندی رابط کاربری واقعی..."
-            : downloaded
-              ? "دانلود شد! AvaFlow-Windows-Desktop.zip"
-              : "دانلود پکیج دسکتاپ ویندوز (AvaFlow-Windows-Desktop.zip)"}
+          {downloaded
+            ? "دانلود آغاز شد! AvaFlow-Windows-Desktop.zip"
+            : "دانلود پکیج دسکتاپ ویندوز (AvaFlow-Windows-Desktop.zip)"}
         </span>
-      </button>
+      </a>
 
-      {error && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-400/25 px-3 py-2 text-[11px] text-rose-200">
-          {error}
-        </div>
-      )}
+      {sharedSections}
 
-      {sharedRulesSection}
-
-      {/* Clean 3-step build guide */}
       <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2">
         <div className="text-[11px] font-semibold text-zinc-200">
-          ساخت فایل نصاب AvaFlow-Setup.exe روی ویندوز (فقط ۳ قدم ساده):
+          ساخت فایل نصاب AvaFlow-Setup.exe روی ویندوز (۳ قدم):
         </div>
         <ol className="space-y-1.5 text-[11px] text-zinc-300 leading-relaxed list-decimal list-inside">
           <li>
             فایل <span dir="ltr" className="font-mono text-zinc-100">AvaFlow-Windows-Desktop.zip</span> را
-            در یک پوشه خالی (مثلاً <span dir="ltr" className="font-mono">D:\AvaFlow</span>) استخراج کنید.
+            استخراج کنید.
           </li>
           <li>
-            روی فایل <span dir="ltr" className="font-mono text-zinc-100">Build_AvaFlow_EXE.bat</span> دابل‌کلیک کنید
-            (اگر Node.js نصب نباشد خودش پیشنهاد نصب می‌دهد).
+            روی <span dir="ltr" className="font-mono text-zinc-100">Build_AvaFlow_EXE.bat</span> دابل‌کلیک کنید
+            (یا فایل <span dir="ltr" className="font-mono text-zinc-100">.github/workflows/release-windows.yml</span> را در مخزن GitHub قرار دهید تا خودکار بیلد شود).
           </li>
           <li>
-            در پایان، فایل نصاب <span dir="ltr" className="font-mono text-emerald-300">dist-exe\AvaFlow-Setup.exe</span> ساخته می‌شود؛
-            نصب کنید تا شورتکات دسکتاپ و منوی استارت هم اضافه شود.
+            فایل نصاب <span dir="ltr" className="font-mono text-emerald-300">dist-exe\AvaFlow-Setup.exe</span> را نصب کنید.
           </li>
         </ol>
       </div>
 
-      {/* Preview floating mode button */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-zinc-400">
-        <span>برای دیدن ظاهر دقیق حالت شناور دسکتاپ قبل از دانلود:</span>
+        <span>پیش‌نمایش دقیق حالت شناور دسکتاپ:</span>
         <a
           href="/?desktop=1"
           target="_blank"
           rel="noreferrer"
           className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-zinc-200 hover:bg-white/[0.12] transition-colors whitespace-nowrap"
         >
-          <span>پیش‌نمایش حالت شناور</span>
+          <span>باز کردن پیش‌نمایش شناور</span>
           <ExternalLink className="h-3 w-3 opacity-70" />
         </a>
-      </div>
-
-      {/* Key guarantees */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-zinc-300 pt-2 border-t border-white/[0.07]">
-        <div>· تایپ مستقیم در Word و هر برنامه باز</div>
-        <div>· مخفی‌سازی خودکار هنگام اجرای بازی‌ها</div>
-        <div>· پنجره کاملاً شفاف و عبور کلیک روی سایر برنامه‌ها</div>
-        <div>· همیشه در بالا + باز ماندن طولانی پس از هاور</div>
-        <div>· راه‌اندازی خودکار با ویندوز (قابل فعال/غیرفعال‌سازی)</div>
-        <div>· میانبر سراسری Ctrl+Space + آیکون System Tray</div>
-        <div>· نصب موتور Whisper و دانلود مدل لوکال داخل برنامه</div>
-        <div>· مصرف بسیار کم رم و پردازنده با کش داخلی و Eco Mode</div>
       </div>
     </div>
   );

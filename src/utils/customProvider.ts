@@ -1090,15 +1090,60 @@ export async function synthesizeSpeechWithConfig(
 }
 
 export function downloadTextFile(content: string, filename: string, mime = "text/plain;charset=utf-8") {
-  const blob = new Blob([content], { type: mime });
+  const isDesktop = typeof window !== "undefined" && Boolean(window.avaflowDesktop?.isDesktop);
+  const safeName = filename.replace(/[^A-Za-z0-9._-]/g, "_") || "ava-output.txt";
+
+  if (!isDesktop && typeof document !== "undefined") {
+    try {
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = "/api/export/text";
+      form.style.display = "none";
+
+      const fields: Record<string, string> = {
+        content,
+        filename: safeName,
+        mime,
+      };
+      for (const [k, v] of Object.entries(fields)) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = k;
+        input.value = v;
+        form.appendChild(input);
+      }
+      document.body.appendChild(form);
+      form.submit();
+      window.setTimeout(() => {
+        try {
+          form.remove();
+        } catch {
+          // ignore
+        }
+      }, 2000);
+      return;
+    } catch {
+      // fall through to blob download
+    }
+  }
+
+  const needsBom = mime.toLowerCase().startsWith("text/");
+  const blob = new Blob([(needsBom ? "\uFEFF" : "") + content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = safeName;
+  a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => {
+    try {
+      document.body.removeChild(a);
+    } catch {
+      // ignore
+    }
+    URL.revokeObjectURL(url);
+  }, 60000);
 }
 
 export function formatAsSrt(text: string, durationSec: number): string {

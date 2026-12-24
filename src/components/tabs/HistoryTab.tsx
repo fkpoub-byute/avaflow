@@ -70,7 +70,7 @@ export function HistoryTab({
     const payload = JSON.stringify(entries, null, 2);
     downloadTextFile(
       payload,
-      `ava-island-history-${new Date().toISOString().slice(0, 10)}.json`,
+      `avaflow-history-${new Date().toISOString().slice(0, 10)}.json`,
       "application/json",
     );
     onNotify("پشتیبان تاریخچه ذخیره شد");

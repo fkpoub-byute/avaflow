@@ -16,7 +16,11 @@ export type FaceEmotion =
   | "proud"
   | "starry"
   | "pout"
-  | "silly";
+  | "silly"
+  | "music"
+  | "offline"
+  | "online"
+  | "vpn";
 
 export type EyeStyle = "dual";
 
@@ -30,8 +34,14 @@ export type IslandPosition = "top-center" | "top-right" | "top-left" | "bottom-c
 
 export type IslandScale = "compact" | "standard" | "large";
 
+export type ThemeCategory = "event" | "seasonal" | "minimal";
+
 export type SeasonalThemeId =
   | "obsidian"
+  | "graphite"
+  | "slate"
+  | "midnight"
+  | "pureSilver"
   | "snow"
   | "christmas"
   | "yalda"
@@ -50,11 +60,13 @@ export type SoundPackId = "cute-robot" | "soft-organic" | "crisp-digital" | "gla
 
 export type IslandTab =
   | "studio"
+  | "tts"
   | "engine"
   | "models"
   | "history"
   | "appearance"
-  | "windows";
+  | "windows"
+  | "info";
 
 export type EngineType =
   | "cloud-default"
@@ -212,6 +224,20 @@ export interface AppearanceConfig {
   excludedApps?: string[];
   autoHideFullscreen?: boolean;
   islandPaused?: boolean;
+  // Jalali calendar automatic seasonal/event theme sync
+  autoCalendarTheme?: boolean;
+  // Customizable global hotkey accelerator (Electron)
+  hotkeyAccelerator?: string;
+  // Multi-monitor target ("primary" | "cursor" | displayId string)
+  targetDisplayId?: string;
+  // Auto-updater & download bandwidth limit
+  autoUpdateEnabled?: boolean;
+  maxBandwidthKBps?: number; // 0 = unlimited
+  // First-run onboarding completion flag
+  onboardingDone?: boolean;
+  // Live ambient system states (music playback, internet drop/restore, VPN connection)
+  detectMusic?: boolean;
+  detectNetworkVpn?: boolean;
 }
 
 export interface TranscriptEntry {
@@ -420,6 +446,10 @@ export const EMOTION_LABELS: { id: FaceEmotion; label: string }[] = [
   { id: "pout", label: "قهر بامزه" },
   { id: "silly", label: "شیطون" },
   { id: "error", label: "نگران" },
+  { id: "music", label: "موسیقی" },
+  { id: "offline", label: "قطع اینترنت" },
+  { id: "online", label: "وصل اینترنت" },
+  { id: "vpn", label: "اتصال VPN" },
 ];
 
 export const SOUND_PACK_LABELS: { id: SoundPackId; label: string; desc: string }[] = [

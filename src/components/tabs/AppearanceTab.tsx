@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Download, Leaf, Power, Upload, Volume2 } from "lucide-react";
-import { THEME_LIST } from "../../data/themes";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CalendarDays, Download, Leaf, Power, Upload, Volume2 } from "lucide-react";
+import { THEME_CATEGORIES, THEME_LIST, getThemesByCategory } from "../../data/themes";
+import { downloadTextFile } from "../../utils/customProvider";
+import { getJalaliCalendarState } from "../../utils/jalaliCalendar";
 import {
   EMOTION_LABELS,
   LED_PALETTES,
@@ -128,13 +130,11 @@ export function AppearanceTab({
   };
 
   const handleExportSettings = () => {
-    const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `avaflow-settings-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(
+      JSON.stringify(config, null, 2),
+      `avaflow-settings-${new Date().toISOString().slice(0, 10)}.json`,
+      "application/json",
+    );
     onNotify("تنظیمات ظاهر ذخیره شد");
   };
 
@@ -150,70 +150,138 @@ export function AppearanceTab({
     }
   };
 
+  const jalali = useMemo(() => getJalaliCalendarState(), []);
+  const recommendedTheme = THEME_LIST.find((t) => t.id === jalali.recommendedThemeId);
+
   return (
     <div className="space-y-5">
-      {/* Seasonal & Cultural Themes */}
-      <div className="space-y-2 pb-3.5 border-b border-white/[0.08]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-zinc-100">استایل‌ها و تم‌های فصلی (۱۴ تم)</span>
-          <span className="text-[11px] text-zinc-400">نور، تزئین لبه آیسلند و ذرات پس‌زمینه هماهنگ می‌شوند</span>
+      {/* Jalali Calendar Automatic Seasonal/Event Theme Sync */}
+      <div className="rounded-2xl border border-white/[0.1] bg-white/[0.03] p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <CalendarDays className="h-4 w-4 text-emerald-400 mt-0.5 shrink-0" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-zinc-100">
+              هماهنگی هوشمند با تقویم شمسی سیستم
+            </div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">
+              امروز: <span className="text-zinc-200 font-medium">{jalali.weekdayName} {jalali.formatted}</span>
+              {" · "}
+              پیشنهاد امروز:{" "}
+              <span className="text-emerald-300 font-medium">
+                {recommendedTheme?.name || jalali.seasonLabel}
+              </span>
+              {jalali.eventLabel ? ` (${jalali.eventLabel})` : ` (فصل ${jalali.seasonLabel})`}
+            </div>
+          </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-          {THEME_LIST.map((theme) => {
-            const active = config.themeId === theme.id;
-            return (
-              <button
-                key={theme.id}
-                type="button"
-                onClick={() => applyTheme(theme.id)}
-                className={`theme-swatch-card text-right rounded-2xl p-2.5 border cursor-pointer ${
-                  active
-                    ? "bg-white/[0.11] border-white/35"
-                    : "bg-white/[0.025] border-white/[0.07] hover:bg-white/[0.07]"
-                }`}
-              >
-                {/* Miniature Dynamic Island capsule preview bar */}
-                <div
-                  className="mb-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-full border border-white/10"
-                  style={{
-                    backgroundColor: theme.islandBg,
-                    boxShadow: active ? `0 0 18px -4px ${theme.islandTopGlow}` : "none",
-                  }}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{
-                      backgroundColor: theme.accentHex,
-                      boxShadow: `0 0 6px ${theme.accentHex}`,
-                    }}
-                  />
-                  <span
-                    className="h-0.5 w-3 rounded-full opacity-80"
-                    style={{
-                      background: `linear-gradient(90deg, ${theme.accentHex}, ${theme.accentSecondary})`,
-                    }}
-                  />
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{
-                      backgroundColor: theme.accentSecondary,
-                      boxShadow: `0 0 6px ${theme.accentSecondary}`,
-                    }}
-                  />
-                </div>
-                <div className="text-xs font-semibold text-zinc-100 truncate">{theme.name}</div>
-                <div className="text-[10px] text-zinc-400 truncate mt-0.5">{theme.subtitle}</div>
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              applyTheme(jalali.recommendedThemeId);
+              onNotify(`تم «${recommendedTheme?.name}» متناسب با امروز اعمال شد`);
+            }}
+            className="rounded-xl bg-white/[0.07] px-2.5 py-1.5 text-[11px] text-zinc-100 hover:bg-white/[0.13] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            اعمال تم امروز
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !config.autoCalendarTheme;
+              onChange({ autoCalendarTheme: next });
+              if (next) applyTheme(jalali.recommendedThemeId);
+              onNotify(
+                next
+                  ? "تغییر خودکار تم بر اساس تقویم شمسی فعال شد"
+                  : "تغییر خودکار تم تقویم غیرفعال شد",
+              );
+            }}
+            className={`rounded-xl px-3 py-1.5 text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              config.autoCalendarTheme
+                ? "bg-emerald-500/20 border-emerald-400/35 text-emerald-100"
+                : "bg-white/[0.04] border-white/[0.1] text-zinc-300 hover:bg-white/[0.09]"
+            }`}
+          >
+            {config.autoCalendarTheme ? "خودکار: روشن" : "خودکار: خاموش"}
+          </button>
         </div>
       </div>
 
-      {/* Live 14-emotion tester with voice signatures */}
+      {/* Separated Theme Categories: Event / Seasonal / Minimal */}
+      <div className="space-y-4 pb-3.5 border-b border-white/[0.08]">
+        {THEME_CATEGORIES.map((cat) => {
+          const items = getThemesByCategory(cat.id);
+          return (
+            <div key={cat.id} className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-100">
+                  {cat.label} ({items.length})
+                </span>
+                <span className="text-[10.5px] text-zinc-500">{cat.desc}</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                {items.map((theme) => {
+                  const active = config.themeId === theme.id;
+                  const isTodayRec = jalali.recommendedThemeId === theme.id;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() => applyTheme(theme.id)}
+                      className={`theme-swatch-card relative text-right rounded-2xl p-2 border cursor-pointer ${
+                        active
+                          ? "bg-white/[0.12] border-white/40"
+                          : "bg-white/[0.025] border-white/[0.07] hover:bg-white/[0.07]"
+                      }`}
+                    >
+                      {isTodayRec && (
+                        <span className="absolute top-1.5 left-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" title="پیشنهاد تقویم امروز" />
+                      )}
+                      <div
+                        className="mb-1.5 flex h-6 w-full items-center justify-center gap-1.5 rounded-full border border-white/10"
+                        style={{
+                          backgroundColor: theme.islandBg,
+                          boxShadow: active ? `0 0 16px -4px ${theme.islandTopGlow}` : "none",
+                        }}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{
+                            backgroundColor: theme.accentHex,
+                            boxShadow: `0 0 6px ${theme.accentHex}`,
+                          }}
+                        />
+                        <span
+                          className="h-0.5 w-3 rounded-full opacity-80"
+                          style={{
+                            background: `linear-gradient(90deg, ${theme.accentHex}, ${theme.accentSecondary})`,
+                          }}
+                        />
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{
+                            backgroundColor: theme.accentSecondary,
+                            boxShadow: `0 0 6px ${theme.accentSecondary}`,
+                          }}
+                        />
+                      </div>
+                      <div className="text-[11px] font-semibold text-zinc-100 truncate">{theme.name}</div>
+                      <div className="text-[9.5px] text-zinc-400 truncate mt-0.5">{theme.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Live 18-emotion tester with distinct sound signatures */}
       <div className="space-y-2 pb-3.5 border-b border-white/[0.08]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-zinc-100">حالات چهره و صدای اختصاصی هر احساس</span>
-          <span className="text-[11px] text-zinc-400">۱۸ حالت بامزه</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-zinc-100">حالات چهره و افکت صوتی اختصاصی هر احساس</span>
+          <span className="text-[11px] text-zinc-400">کلیک کنید تا چهره و صدای مخصوصش پخش شود (۱۸ حالت)</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {EMOTION_LABELS.map((item) => {
@@ -223,12 +291,13 @@ export function AppearanceTab({
                 key={item.id}
                 type="button"
                 onClick={() => onPreviewEmotion(item.id)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? "bg-zinc-100 text-zinc-950"
                     : "bg-white/[0.05] text-zinc-300 hover:bg-white/[0.11]"
                 }`}
               >
+                <Volume2 className={`h-3 w-3 ${active ? "opacity-90" : "opacity-50"}`} />
                 <span>{item.label}</span>
               </button>
             );

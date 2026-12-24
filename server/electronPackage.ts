@@ -1,16 +1,21 @@
+import nodeFs from "node:fs";
+import nodePath from "node:path";
 import type { ZipEntry } from "./zip.js";
 
 const PACKAGE_JSON = JSON.stringify(
   {
     name: "avaflow-desktop",
     productName: "AvaFlow",
-    version: "2.1.0",
-    description: "AvaFlow Dynamic Island Speech-to-Text for Windows",
+    version: "2.2.0",
+    description: "Ava Flow (آوا فلو) Dynamic Island Speech-to-Text for Windows",
     main: "electron/main.cjs",
     scripts: {
       start: "electron .",
       "build:exe": "electron-builder --win nsis",
       "build:portable": "electron-builder --win portable",
+    },
+    dependencies: {
+      "electron-updater": "^6.3.9",
     },
     devDependencies: {
       electron: "^34.0.0",
@@ -19,12 +24,22 @@ const PACKAGE_JSON = JSON.stringify(
     build: {
       appId: "app.avaflow.desktop",
       productName: "AvaFlow",
-      copyright: "AvaFlow",
+      copyright: "Ava Flow",
+      publish: [
+        {
+          provider: "github",
+          owner: "fkpoub-byute",
+          repo: "avaflow",
+        },
+      ],
       directories: {
         output: "dist-exe",
       },
       files: ["electron/**/*", "renderer/**/*", "package.json"],
       win: {
+        icon: "build/icon.ico",
+        signingHashAlgorithms: ["sha256"],
+        signAndEditExecutable: true,
         target: [
           {
             target: "nsis",
@@ -39,7 +54,10 @@ const PACKAGE_JSON = JSON.stringify(
         allowToChangeInstallationDirectory: true,
         createDesktopShortcut: true,
         createStartMenuShortcut: true,
-        shortcutName: "AvaFlow",
+        shortcutName: "Ava Flow",
+        installerIcon: "build/icon.ico",
+        uninstallerIcon: "build/icon.ico",
+        installerHeaderIcon: "build/icon.ico",
         runAfterFinish: true,
         deleteAppDataOnUninstall: false,
       },
@@ -66,23 +84,27 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
   pickModelFile: () => ipcRenderer.invoke("models:pick-file"),
   setActiveModel: (filePath) => ipcRenderer.invoke("models:set-active-model", String(filePath || "")),
   pickWhisperBin: () => ipcRenderer.invoke("models:pick-bin"),
-  startModelDownload: (modelId, mirrorMode, customUrl) =>
+  startModelDownload: (modelId, mirrorMode, customUrl, bandwidthKBps, expectedSha256) =>
     ipcRenderer.invoke("models:download", {
       modelId: String(modelId || ""),
       mirrorMode: String(mirrorMode || "hf"),
       customUrl: String(customUrl || ""),
+      bandwidthKBps: Number(bandwidthKBps || 0),
+      expectedSha256: String(expectedSha256 || ""),
     }),
-  startTtsModelDownload: (ttsModelId, mirrorMode, customUrl) =>
+  startTtsModelDownload: (ttsModelId, mirrorMode, customUrl, bandwidthKBps) =>
     ipcRenderer.invoke("models:download-tts", {
       ttsModelId: String(ttsModelId || ""),
       mirrorMode: String(mirrorMode || "hf"),
       customUrl: String(customUrl || ""),
+      bandwidthKBps: Number(bandwidthKBps || 0),
     }),
-  downloadLocalPack: (modelId, mirrorMode, customUrl) =>
+  downloadLocalPack: (modelId, mirrorMode, customUrl, bandwidthKBps) =>
     ipcRenderer.invoke("models:download-pack", {
       modelId: String(modelId || ""),
       mirrorMode: String(mirrorMode || "hf"),
       customUrl: String(customUrl || ""),
+      bandwidthKBps: Number(bandwidthKBps || 0),
     }),
   installWhisperEngine: () => ipcRenderer.invoke("whisper:install"),
   deleteModelFile: (filePath) => ipcRenderer.invoke("models:delete-file", String(filePath || "")),
@@ -90,6 +112,8 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
   deleteAllLocalModels: () => ipcRenderer.invoke("models:delete-all-models"),
   deleteAllLocalPacks: () => ipcRenderer.invoke("models:delete-all-packs"),
   cancelDownload: () => ipcRenderer.invoke("models:cancel-download"),
+  setBandwidthLimit: (kbps) => ipcRenderer.invoke("download:set-bandwidth", Number(kbps || 0)),
+  verifyFileSha256: (filePath) => ipcRenderer.invoke("models:verify-sha256", String(filePath || "")),
   onDownloadProgress: (cb) => {
     const listener = (_event, status) => cb(status);
     ipcRenderer.on("download:progress", listener);
@@ -108,6 +132,7 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
       restoreClipboard: options?.restoreClipboard !== false,
       trailingSpace: Boolean(options?.trailingSpace),
     }),
+  rememberForegroundWindow: () => ipcRenderer.invoke("system:remember-foreground"),
   getRulesConfig: () => ipcRenderer.invoke("rules:get-config"),
   setRulesConfig: (cfg) => ipcRenderer.invoke("rules:set-config", cfg || {}),
   listRunningApps: () => ipcRenderer.invoke("rules:list-running-apps"),
@@ -115,6 +140,38 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
     const listener = (_event, status) => cb(status);
     ipcRenderer.on("rules:status", listener);
     return () => ipcRenderer.removeListener("rules:status", listener);
+  },
+  getSecurityStatus: () => ipcRenderer.invoke("security:status"),
+  loadSecrets: () => ipcRenderer.invoke("security:load-secrets"),
+  saveSecrets: (secrets) => ipcRenderer.invoke("security:save-secrets", secrets || {}),
+  clearSecrets: () => ipcRenderer.invoke("security:clear-secrets"),
+  checkForUpdates: () => ipcRenderer.invoke("updater:check"),
+  downloadUpdate: () => ipcRenderer.invoke("updater:download"),
+  installUpdate: () => ipcRenderer.invoke("updater:install"),
+  setAutoUpdate: (enabled) => ipcRenderer.invoke("updater:set-auto", Boolean(enabled)),
+  onUpdaterStatus: (cb) => {
+    const listener = (_event, status) => cb(status);
+    ipcRenderer.on("updater:status", listener);
+    return () => ipcRenderer.removeListener("updater:status", listener);
+  },
+  listDisplays: () => ipcRenderer.invoke("display:list"),
+  setTargetDisplay: (displayId) => ipcRenderer.invoke("display:set-target", String(displayId || "primary")),
+  getHotkey: () => ipcRenderer.invoke("hotkey:get"),
+  setHotkey: (accelerator) => ipcRenderer.invoke("hotkey:set", String(accelerator || "")),
+  getDiagnostics: () => ipcRenderer.invoke("diagnostics:get"),
+  logClientEvent: (level, message) =>
+    ipcRenderer.send("diagnostics:log", { level: String(level || "info"), message: String(message || "") }),
+  getMediaStatus: () => ipcRenderer.invoke("media:get-status"),
+  onMediaStatus: (cb) => {
+    const listener = (_event, status) => cb(status);
+    ipcRenderer.on("media:status", listener);
+    return () => ipcRenderer.removeListener("media:status", listener);
+  },
+  getNetworkStatus: () => ipcRenderer.invoke("network:get-status"),
+  onNetworkStatus: (cb) => {
+    const listener = (_event, status) => cb(status);
+    ipcRenderer.on("network:status", listener);
+    return () => ipcRenderer.removeListener("network:status", listener);
   },
   quitApp: () => ipcRenderer.send("app:quit"),
 });
@@ -133,18 +190,46 @@ const MAIN_CJS = `const {
   shell,
   clipboard,
   nativeImage,
+  safeStorage,
 } = require("electron");
 const http = require("http");
 const https = require("https");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { execFile, spawn } = require("child_process");
 
+const APP_VERSION = "2.2.0";
+const GITHUB_OWNER = "fkpoub-byute";
+const GITHUB_REPO = "avaflow";
+const GITHUB_RELEASES_API = \`https://api.github.com/repos/\${GITHUB_OWNER}/\${GITHUB_REPO}/releases/latest\`;
+const GITHUB_REPO_URL = \`https://github.com/\${GITHUB_OWNER}/\${GITHUB_REPO}\`;
+
 const LOCAL_PORT = 47821;
 const RENDERER_DIR = path.join(__dirname, "..", "renderer");
 const CONFIG_DIR = path.join(app.getPath("userData"), "AvaFlow");
 const SETTINGS_PATH = path.join(CONFIG_DIR, "desktop-settings.json");
+const SECRETS_PATH = path.join(CONFIG_DIR, "secrets.enc");
+
+const diagnosticEvents = [];
+let lastDiagnosticError = "";
+
+function scrubSensitive(text) {
+  return String(text || "")
+    .replace(/Bearer\\s+[A-Za-z0-9._\\-+/=]+/gi, "Bearer [REDACTED]")
+    .replace(/\\b(?:sk|gsk|pk|rk)[-_][A-Za-z0-9_\\-]{8,}/g, "[REDACTED_KEY]")
+    .replace(/\\bAIza[0-9A-Za-z_\\-]{16,}/g, "[REDACTED_KEY]")
+    .slice(0, 260);
+}
+
+function logEvent(level, message) {
+  const safe = scrubSensitive(message);
+  const ts = new Date().toISOString().slice(11, 19);
+  diagnosticEvents.push(\`[\${ts}] [\${String(level || "info").toUpperCase()}] \${safe}\`);
+  if (diagnosticEvents.length > 30) diagnosticEvents.shift();
+  if (level === "error") lastDiagnosticError = safe;
+}
 
 // Lightweight Chromium runtime switches for minimal RAM & background CPU
 app.commandLine.appendSwitch("disable-background-networking");
@@ -158,7 +243,16 @@ function readSettings() {
   try {
     return JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"));
   } catch {
-    return { installDir: CONFIG_DIR, whisperBin: "", ffmpegBin: "", modelPath: "" };
+    return {
+      installDir: CONFIG_DIR,
+      whisperBin: "",
+      ffmpegBin: "",
+      modelPath: "",
+      targetDisplayId: "primary",
+      hotkeyAccelerator: "CommandOrControl+Space",
+      autoUpdateEnabled: true,
+      maxBandwidthKBps: 0,
+    };
   }
 }
 
@@ -166,6 +260,71 @@ function writeSettings(patch) {
   const next = { ...readSettings(), ...patch };
   fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), "utf8");
   return next;
+}
+
+// ===== OS-level encrypted API key storage (Windows DPAPI via Electron safeStorage) =====
+function getSecurityStatus() {
+  let available = false;
+  try {
+    available = Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+  } catch {
+    available = false;
+  }
+  return {
+    available,
+    encrypted: available && fs.existsSync(SECRETS_PATH),
+    backend: process.platform === "win32" ? "Windows DPAPI (safeStorage)" : "Electron safeStorage",
+  };
+}
+
+function loadSecrets() {
+  try {
+    if (!fs.existsSync(SECRETS_PATH)) return { customBearerToken: "", ttsToken: "" };
+    const raw = fs.readFileSync(SECRETS_PATH);
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      const dec = safeStorage.decryptString(raw);
+      const parsed = JSON.parse(dec || "{}");
+      return {
+        customBearerToken: String(parsed.customBearerToken || ""),
+        ttsToken: String(parsed.ttsToken || ""),
+      };
+    }
+    return { customBearerToken: "", ttsToken: "" };
+  } catch (err) {
+    logEvent("warn", "Failed to decrypt secrets: " + String(err?.message || err));
+    return { customBearerToken: "", ttsToken: "" };
+  }
+}
+
+function saveSecrets(incoming) {
+  try {
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) {
+      return { ok: false, encrypted: false, error: "رمزنگاری سیستم‌عامل در دسترس نیست." };
+    }
+    const current = loadSecrets();
+    const next = {
+      customBearerToken:
+        typeof incoming?.customBearerToken === "string"
+          ? incoming.customBearerToken
+          : current.customBearerToken,
+      ttsToken: typeof incoming?.ttsToken === "string" ? incoming.ttsToken : current.ttsToken,
+    };
+    const encrypted = safeStorage.encryptString(JSON.stringify(next));
+    fs.writeFileSync(SECRETS_PATH, encrypted);
+    return { ok: true, encrypted: true };
+  } catch (err) {
+    logEvent("error", "saveSecrets error: " + String(err?.message || err));
+    return { ok: false, encrypted: false, error: String(err?.message || err) };
+  }
+}
+
+function clearSecrets() {
+  try {
+    if (fs.existsSync(SECRETS_PATH)) fs.unlinkSync(SECRETS_PATH);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
 }
 
 function getDirs() {
@@ -755,18 +914,48 @@ function sendDownloadStatus(status) {
   }
 }
 
-function downloadWithRedirects(url, destPath, fileName, stepLabel = "", maxRedirects = 10) {
+let globalBandwidthKBps = 0;
+
+function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", reject);
+  });
+}
+
+function downloadWithRedirects(
+  url,
+  destPath,
+  fileName,
+  stepLabel = "",
+  maxRedirects = 10,
+  options = {},
+) {
   return new Promise((resolve, reject) => {
     downloadCancelled = false;
     const tempPath = destPath + ".part";
+    const bandwidthKBps = Math.max(0, Number(options.bandwidthKBps ?? globalBandwidthKBps) || 0);
+    const expectedSha256 = String(options.expectedSha256 || "").trim().toLowerCase();
     let startedAt = Date.now();
-    let downloaded = 0;
+    let sessionBytes = 0;
+    let existingBytes = 0;
+    try {
+      if (fs.existsSync(tempPath)) {
+        const st = fs.statSync(tempPath);
+        if (st.isFile() && st.size > 0) existingBytes = st.size;
+      }
+    } catch {
+      existingBytes = 0;
+    }
 
     const cleanupPart = () => {
       try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
     };
 
-    const doRequest = (currentUrl, redirectsLeft) => {
+    const doRequest = (currentUrl, redirectsLeft, allowResume = true) => {
       let parsed;
       try {
         parsed = new URL(currentUrl);
@@ -774,57 +963,84 @@ function downloadWithRedirects(url, destPath, fileName, stepLabel = "", maxRedir
         return reject(new Error("لینک دانلود معتبر نیست: " + currentUrl));
       }
       const client = parsed.protocol === "https:" ? https : http;
+      const headers = {
+        "User-Agent": "AvaFlow-Desktop/" + APP_VERSION,
+        Accept: "*/*",
+      };
+      const resumeOffset = allowResume && existingBytes > 0 ? existingBytes : 0;
+      if (resumeOffset > 0) {
+        headers.Range = "bytes=" + resumeOffset + "-";
+      }
       const req = client.get(
         currentUrl,
-        {
-          headers: {
-            "User-Agent": "AvaFlow-Desktop/2.2",
-            Accept: "*/*",
-          },
-          timeout: 25000,
-        },
+        { headers, timeout: 30000 },
         (res) => {
           const code = res.statusCode || 0;
           if ([301, 302, 303, 307, 308].includes(code) && res.headers.location) {
             if (redirectsLeft <= 0) return reject(new Error("تعداد ریدایرکت‌ها بیش از حد مجاز است."));
             const nextUrl = new URL(res.headers.location, currentUrl).toString();
             res.resume();
-            return doRequest(nextUrl, redirectsLeft - 1);
+            return doRequest(nextUrl, redirectsLeft - 1, allowResume);
+          }
+          if (code === 416 && resumeOffset > 0) {
+            res.resume();
+            cleanupPart();
+            existingBytes = 0;
+            return doRequest(currentUrl, redirectsLeft, false);
           }
           if (code < 200 || code >= 300) {
             res.resume();
-            cleanupPart();
-            return reject(
-              new Error(
-                "خطای دانلود با کد HTTP " +
-                  code +
-                  " (" +
-                  fileName +
-                  ")",
-              ),
-            );
+            if (code >= 400 && code < 500) cleanupPart();
+            return reject(new Error("خطای دانلود با کد HTTP " + code + " (" + fileName + ")"));
           }
 
-          const total = parseInt(res.headers["content-length"] || "0", 10);
-          cleanupPart();
-          const out = fs.createWriteStream(tempPath);
+          const isResumed = code === 206 && resumeOffset > 0;
+          if (!isResumed) {
+            cleanupPart();
+            existingBytes = 0;
+          }
+          const contentLen = parseInt(res.headers["content-length"] || "0", 10);
+          let total = isResumed ? existingBytes + contentLen : contentLen;
+          const contentRange = String(res.headers["content-range"] || "");
+          if (contentRange) {
+            const m = contentRange.match(/\\/(\\d+)$/);
+            if (m && m[1]) total = parseInt(m[1], 10);
+          }
+
+          const out = fs.createWriteStream(tempPath, { flags: isResumed ? "a" : "w" });
           startedAt = Date.now();
-          downloaded = 0;
+          sessionBytes = 0;
+          let downloaded = isResumed ? existingBytes : 0;
           let lastEmit = 0;
+          let throttleTimer = null;
 
           res.on("data", (chunk) => {
             if (downloadCancelled) {
+              if (throttleTimer) clearTimeout(throttleTimer);
               req.destroy();
               out.close();
-              cleanupPart();
               return reject(new Error("CANCELLED"));
             }
+            sessionBytes += chunk.length;
             downloaded += chunk.length;
+
+            if (bandwidthKBps > 0) {
+              const targetMs = (sessionBytes / (bandwidthKBps * 1024)) * 1000;
+              const elapsedMs = Date.now() - startedAt;
+              if (targetMs > elapsedMs + 25) {
+                res.pause();
+                throttleTimer = setTimeout(() => {
+                  throttleTimer = null;
+                  if (!downloadCancelled && !res.destroyed) res.resume();
+                }, Math.min(450, targetMs - elapsedMs));
+              }
+            }
+
             const now = Date.now();
             if (now - lastEmit > 180) {
               lastEmit = now;
               const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
-              const speedMBs = Math.round((downloaded / (1024 * 1024) / elapsedSec) * 10) / 10;
+              const speedMBs = Math.round((sessionBytes / (1024 * 1024) / elapsedSec) * 10) / 10;
               sendDownloadStatus({
                 active: true,
                 stepLabel,
@@ -833,6 +1049,7 @@ function downloadWithRedirects(url, destPath, fileName, stepLabel = "", maxRedir
                 downloadedMB: Math.round((downloaded / (1024 * 1024)) * 10) / 10,
                 totalMB: Math.round((total / (1024 * 1024)) * 10) / 10,
                 speedMBs,
+                resumed: isResumed,
                 done: false,
                 error: "",
                 savedPath: "",
@@ -841,23 +1058,32 @@ function downloadWithRedirects(url, destPath, fileName, stepLabel = "", maxRedir
           });
 
           res.on("error", (err) => {
+            if (throttleTimer) clearTimeout(throttleTimer);
             out.close();
-            cleanupPart();
+            // Keep .part file so user can resume on next attempt
             reject(err);
           });
 
           res.pipe(out);
           out.on("finish", () => {
-            out.close(() => {
-              if (downloadCancelled) {
-                cleanupPart();
-                return;
-              }
+            if (throttleTimer) clearTimeout(throttleTimer);
+            out.close(async () => {
+              if (downloadCancelled) return;
               try {
                 if (fs.existsSync(destPath)) {
                   try { fs.unlinkSync(destPath); } catch {}
                 }
                 fs.renameSync(tempPath, destPath);
+                let sha256 = "";
+                try {
+                  sha256 = await computeFileSha256(destPath);
+                } catch {
+                  sha256 = "";
+                }
+                if (expectedSha256 && sha256 && sha256.toLowerCase() !== expectedSha256) {
+                  try { fs.unlinkSync(destPath); } catch {}
+                  return reject(new Error("عدم تطابق امضای SHA-256 فایل دانلودشده. لطفاً دوباره دانلود کنید."));
+                }
                 sendDownloadStatus({
                   active: false,
                   stepLabel,
@@ -866,19 +1092,20 @@ function downloadWithRedirects(url, destPath, fileName, stepLabel = "", maxRedir
                   downloadedMB: Math.round((downloaded / (1024 * 1024)) * 10) / 10,
                   totalMB: Math.round((downloaded / (1024 * 1024)) * 10) / 10,
                   speedMBs: 0,
+                  resumed: isResumed,
+                  sha256,
                   done: true,
                   error: "",
                   savedPath: destPath,
                 });
-                resolve(destPath);
+                resolve({ savedPath: destPath, sha256, resumed: isResumed });
               } catch (e) {
-                cleanupPart();
                 reject(e);
               }
             });
           });
           out.on("error", (err) => {
-            cleanupPart();
+            if (throttleTimer) clearTimeout(throttleTimer);
             reject(err);
           });
         },
@@ -887,28 +1114,38 @@ function downloadWithRedirects(url, destPath, fileName, stepLabel = "", maxRedir
         req.destroy(new Error("اتصال دانلود زمان‌بندی (Timeout) شد."));
       });
       req.on("error", (err) => {
-        cleanupPart();
+        // Keep .part on network drops to support HTTP Range resume
         reject(err);
       });
       activeDownloadReq = req;
     };
 
-    doRequest(url, maxRedirects);
+    doRequest(url, maxRedirects, true);
   });
 }
 
-async function downloadWithFallback(primaryUrl, fallbackUrl, destPath, fileName, stepLabel) {
+async function downloadWithFallback(
+  primaryUrl,
+  fallbackUrl,
+  destPath,
+  fileName,
+  stepLabel,
+  options = {},
+) {
   try {
-    return await downloadWithRedirects(primaryUrl, destPath, fileName, stepLabel);
+    return await downloadWithRedirects(primaryUrl, destPath, fileName, stepLabel, 10, options);
   } catch (err) {
     if (err?.message === "CANCELLED" || !fallbackUrl || fallbackUrl === primaryUrl) {
       throw err;
     }
+    logEvent("warn", "Mirror fallback for " + fileName + ": " + String(err?.message || err));
     return await downloadWithRedirects(
       fallbackUrl,
       destPath,
       fileName,
       stepLabel + " (تلاش از آینه جایگزین)",
+      10,
+      options,
     );
   }
 }
@@ -1081,7 +1318,7 @@ async function handleNodeProxy(req, res) {
       }
     }
     const lowerKeys = new Set(Object.keys(headers).map((k) => k.toLowerCase()));
-    if (!lowerKeys.has("user-agent")) headers["User-Agent"] = "AvaFlow/2.1";
+    if (!lowerKeys.has("user-agent")) headers["User-Agent"] = "AvaFlow/" + APP_VERSION;
     if (!lowerKeys.has("accept")) headers["Accept"] = "application/json, */*";
 
     let fetchBody;
@@ -1308,19 +1545,67 @@ function startLocalHttpServer() {
 }
 
 function createTrayIcon() {
+  try {
+    const trayPath = path.join(__dirname, "tray.png");
+    if (fs.existsSync(trayPath)) {
+      const img = nativeImage.createFromPath(trayPath);
+      if (img && !img.isEmpty()) return img.resize({ width: 16, height: 16 });
+    }
+    const iconPngPath = path.join(__dirname, "..", "build", "icon.png");
+    if (fs.existsSync(iconPngPath)) {
+      const img = nativeImage.createFromPath(iconPngPath);
+      if (img && !img.isEmpty()) return img.resize({ width: 16, height: 16 });
+    }
+  } catch {
+    // fallback to embedded icon
+  }
   const base64Png =
     "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABOSURBVDhPYxgFo2AUjAIIYGRk/M9AMgYDBnQ2SBu6OAMDAwMzMyMDmQYwMjL+Z2BgwOICskg1gJGREa8BmAYwwQ2gGgYDbmOAAQYA8KQLN1kI13EAAAAASUVORK5CYII=";
   return nativeImage.createFromDataURL("data:image/png;base64," + base64Png);
 }
 
+function getTargetDisplay() {
+  const displays = screen.getAllDisplays();
+  const s = readSettings();
+  const pref = String(s.targetDisplayId || "primary");
+  if (pref === "cursor") {
+    try {
+      return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    } catch {
+      return screen.getPrimaryDisplay();
+    }
+  }
+  if (pref !== "primary") {
+    const matched = displays.find((d) => String(d.id) === pref);
+    if (matched) return matched;
+  }
+  return screen.getPrimaryDisplay();
+}
+
+function listDisplaysInfo() {
+  const primaryId = String(screen.getPrimaryDisplay().id);
+  return screen.getAllDisplays().map((d, idx) => ({
+    id: String(d.id),
+    label: d.label || ("نمایشگر " + (idx + 1)),
+    width: d.bounds.width,
+    height: d.bounds.height,
+    scaleFactor: d.scaleFactor || 1,
+    isPrimary: String(d.id) === primaryId,
+  }));
+}
+
+let syncBoundsFn = null;
+
 function createOverlayWindow() {
-  const primary = screen.getPrimaryDisplay();
-  const workArea = primary.workArea;
+  const target = getTargetDisplay();
+  const workArea = target.workArea;
+  const icoPath = path.join(__dirname, "..", "build", "icon.ico");
   mainWindow = new BrowserWindow({
     x: workArea.x,
     y: workArea.y,
     width: workArea.width,
     height: Math.min(820, workArea.height),
+    ...(fs.existsSync(icoPath) ? { icon: icoPath } : {}),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -1348,9 +1633,10 @@ function createOverlayWindow() {
 
   const syncBounds = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    const wa = screen.getPrimaryDisplay().workArea;
+    const wa = getTargetDisplay().workArea;
     mainWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: Math.min(820, wa.height) });
   };
+  syncBoundsFn = syncBounds;
   screen.on("display-metrics-changed", syncBounds);
   screen.on("display-added", syncBounds);
   screen.on("display-removed", syncBounds);
@@ -1441,26 +1727,88 @@ function setAutoStartEnabled(enabled) {
   }
 }
 
+let activeHotkeyAccelerator = "CommandOrControl+Space";
+
+function formatHotkeyLabel(accel) {
+  return String(accel || "CommandOrControl+Space")
+    .replace(/CommandOrControl/gi, "Ctrl")
+    .replace(/Control/gi, "Ctrl")
+    .replace(/AltGr/gi, "AltGr")
+    .replace(/\\+/g, " + ");
+}
+
+function registerGlobalHotkey(nextAccel) {
+  const clean = String(nextAccel || "").trim() || "CommandOrControl+Space";
+  const prev = activeHotkeyAccelerator;
+  try {
+    if (prev) globalShortcut.unregister(prev);
+  } catch {
+    // ignore
+  }
+  const handler = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const s = readSettings();
+    if (s.manualPaused || currentHiddenByApp || currentHiddenByFullscreen) return;
+    rememberForegroundWindowWin32().catch(() => {});
+    if (!mainWindow.isVisible()) mainWindow.showInactive();
+    mainWindow.webContents.send("hotkey:toggle-record");
+  };
+  try {
+    const ok = globalShortcut.register(clean, handler);
+    if (!ok) {
+      if (prev) {
+        try { globalShortcut.register(prev, handler); } catch {}
+      }
+      return {
+        ok: false,
+        error: "این میانبر توسط برنامه دیگری اشغال است یا معتبر نیست.",
+        accelerator: prev,
+        label: formatHotkeyLabel(prev),
+      };
+    }
+    activeHotkeyAccelerator = clean;
+    writeSettings({ hotkeyAccelerator: clean });
+    if (tray) tray.setToolTip("Ava Flow — آوا فلو (" + formatHotkeyLabel(clean) + ")");
+    if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
+    return { ok: true, accelerator: clean, label: formatHotkeyLabel(clean) };
+  } catch (err) {
+    if (prev) {
+      try { globalShortcut.register(prev, handler); } catch {}
+    }
+    return {
+      ok: false,
+      error: "فرمت میانبر معتبر نیست: " + String(err?.message || err),
+      accelerator: prev,
+      label: formatHotkeyLabel(prev),
+    };
+  }
+}
+
 function setupTray() {
   try {
     tray = new Tray(createTrayIcon());
-    tray.setToolTip("AvaFlow — آوا آیسلند (Ctrl+Space)");
+    tray.setToolTip("Ava Flow — آوا فلو (" + formatHotkeyLabel(activeHotkeyAccelerator) + ")");
     const rebuildMenu = () => {
       const autoStartOn = getAutoStartEnabled();
       const s = readSettings();
       const manualPaused = Boolean(s.manualPaused);
+      const hiddenReason = currentHiddenByApp
+        ? "مخفی موقت به‌دلیل برنامه: " + currentHiddenByApp
+        : currentHiddenByFullscreen
+          ? "مخفی موقت به‌دلیل حالت تمام‌صفحه"
+          : "";
       const menu = Menu.buildFromTemplate([
-        ...(currentHiddenByApp
+        ...(hiddenReason
           ? [
-              { label: "مخفی موقت به‌دلیل برنامه: " + currentHiddenByApp, enabled: false },
+              { label: hiddenReason, enabled: false },
               { type: "separator" },
             ]
           : []),
         {
-          label: "شروع / توقف ضبط (Ctrl+Space)",
-          enabled: !manualPaused && !currentHiddenByApp,
+          label: "شروع / توقف ضبط (" + formatHotkeyLabel(activeHotkeyAccelerator) + ")",
+          enabled: !manualPaused && !currentHiddenByApp && !currentHiddenByFullscreen,
           click: () => {
-            if (mainWindow && !manualPaused && !currentHiddenByApp) {
+            if (mainWindow && !manualPaused && !currentHiddenByApp && !currentHiddenByFullscreen) {
               if (!mainWindow.isVisible()) mainWindow.showInactive();
               mainWindow.webContents.send("hotkey:toggle-record");
             }
@@ -1478,7 +1826,7 @@ function setupTray() {
           },
         },
         {
-          label: mainWindow && mainWindow.isVisible() ? "مخفی کردن آیسلند" : "نمایش آیسلند",
+          label: mainWindow && mainWindow.isVisible() ? "مخفی کردن آوا فلو" : "نمایش آوا فلو",
           click: () => {
             if (!mainWindow) return;
             if (mainWindow.isVisible()) mainWindow.hide();
@@ -1495,6 +1843,12 @@ function setupTray() {
           click: () => shell.openPath(getDirs().installDir),
         },
         {
+          label: "بررسی به‌روزرسانی از GitHub",
+          click: () => {
+            checkForUpdatesNow().catch(() => {});
+          },
+        },
+        {
           label: "تنظیمات میکروفون ویندوز",
           click: () => shell.openExternal("ms-settings:privacy-microphone"),
         },
@@ -1507,7 +1861,7 @@ function setupTray() {
           },
         },
         { type: "separator" },
-        { label: "خروج کامل از AvaFlow", click: () => app.quit() },
+        { label: "خروج کامل از Ava Flow", click: () => app.quit() },
       ]);
       tray.setContextMenu(menu);
     };
@@ -1614,15 +1968,25 @@ function registerIpcHandlers() {
     const modelId = typeof payload === "string" ? payload : payload?.modelId;
     const mirrorMode = typeof payload === "object" ? payload?.mirrorMode || "hf" : "hf";
     const customUrl = typeof payload === "object" ? payload?.customUrl || "" : "";
+    const bandwidthKBps = typeof payload === "object" ? Number(payload?.bandwidthKBps || 0) : 0;
+    const expectedSha256 = typeof payload === "object" ? String(payload?.expectedSha256 || "") : "";
     const resolved = resolveModelUrl(modelId, mirrorMode, customUrl);
     if (!resolved) return { ok: false, error: "مدل در لیست دانلود یافت نشد." };
     try {
       const destPath = path.join(getDirs().modelsDir, resolved.fileName);
-      await downloadWithFallback(resolved.url, resolved.fallbackUrl, destPath, resolved.fileName, "دانلود مدل");
+      const res = await downloadWithFallback(
+        resolved.url,
+        resolved.fallbackUrl,
+        destPath,
+        resolved.fileName,
+        "دانلود مدل",
+        { bandwidthKBps, expectedSha256 },
+      );
       writeSettings({ modelPath: destPath });
-      return { ok: true, savedPath: destPath };
+      return { ok: true, savedPath: destPath, sha256: res?.sha256 || "", resumed: Boolean(res?.resumed) };
     } catch (err) {
-      const msg = err?.message === "CANCELLED" ? "دانلود لغو شد." : String(err?.message || err);
+      const msg = err?.message === "CANCELLED" ? "دانلود متوقف شد (قابل ادامه از بخش قبل)." : String(err?.message || err);
+      if (err?.message !== "CANCELLED") logEvent("error", "Model download: " + msg);
       sendDownloadStatus({ active: false, fileName: resolved.fileName, percent: 0, downloadedMB: 0, totalMB: 0, speedMBs: 0, done: false, error: msg, savedPath: "" });
       return { ok: false, error: msg };
     }
@@ -1632,19 +1996,35 @@ function registerIpcHandlers() {
     const ttsModelId = typeof payload === "string" ? payload : payload?.ttsModelId;
     const mirrorMode = typeof payload === "object" ? payload?.mirrorMode || "hf" : "hf";
     const customUrl = typeof payload === "object" ? payload?.customUrl || "" : "";
+    const bandwidthKBps = typeof payload === "object" ? Number(payload?.bandwidthKBps || 0) : 0;
     const resolved = resolveTtsModelUrl(ttsModelId, mirrorMode, customUrl);
     if (!resolved) return { ok: false, error: "مدل TTS در لیست دانلود یافت نشد." };
     try {
       const { ttsModelsDir } = getDirs();
       const destPath = path.join(ttsModelsDir, resolved.fileName);
-      await downloadWithFallback(resolved.url, resolved.fallbackUrl, destPath, resolved.fileName, "دانلود مدل متن به صوت");
+      const res = await downloadWithFallback(
+        resolved.url,
+        resolved.fallbackUrl,
+        destPath,
+        resolved.fileName,
+        "دانلود مدل متن به صوت",
+        { bandwidthKBps },
+      );
       if (resolved.configUrl && resolved.configFileName) {
         const cfgPath = path.join(ttsModelsDir, resolved.configFileName);
-        await downloadWithFallback(resolved.configUrl, resolved.configFallbackUrl, cfgPath, resolved.configFileName, "دانلود فایل تنظیمات صدا");
+        await downloadWithFallback(
+          resolved.configUrl,
+          resolved.configFallbackUrl,
+          cfgPath,
+          resolved.configFileName,
+          "دانلود فایل تنظیمات صدا",
+          { bandwidthKBps },
+        );
       }
-      return { ok: true, savedPath: destPath };
+      return { ok: true, savedPath: destPath, sha256: res?.sha256 || "" };
     } catch (err) {
-      const msg = err?.message === "CANCELLED" ? "دانلود لغو شد." : String(err?.message || err);
+      const msg = err?.message === "CANCELLED" ? "دانلود متوقف شد (قابل ادامه)." : String(err?.message || err);
+      if (err?.message !== "CANCELLED") logEvent("error", "TTS download: " + msg);
       sendDownloadStatus({ active: false, fileName: resolved.fileName, percent: 0, downloadedMB: 0, totalMB: 0, speedMBs: 0, done: false, error: msg, savedPath: "" });
       return { ok: false, error: msg };
     }
@@ -1654,6 +2034,7 @@ function registerIpcHandlers() {
     const modelId = payload?.modelId;
     const mirrorMode = payload?.mirrorMode || "hf";
     const customUrl = payload?.customUrl || "";
+    const bandwidthKBps = Number(payload?.bandwidthKBps || 0);
     const resolved = resolveModelUrl(modelId, mirrorMode, customUrl);
     if (!resolved) return { ok: false, error: "مدل انتخابی نامعتبر است." };
 
@@ -1673,12 +2054,20 @@ function registerIpcHandlers() {
         }
       }
       const destPath = path.join(getDirs().modelsDir, resolved.fileName);
-      await downloadWithFallback(resolved.url, resolved.fallbackUrl, destPath, resolved.fileName, "گام ۳/۳: دانلود مدل " + resolved.fileName);
+      await downloadWithFallback(
+        resolved.url,
+        resolved.fallbackUrl,
+        destPath,
+        resolved.fileName,
+        "گام ۳/۳: دانلود مدل " + resolved.fileName,
+        { bandwidthKBps },
+      );
       writeSettings({ modelPath: destPath });
       steps.push(resolved.fileName + " نصب شد");
       return { ok: true, steps };
     } catch (err) {
-      const msg = err?.message === "CANCELLED" ? "دانلود لغو شد." : String(err?.message || err);
+      const msg = err?.message === "CANCELLED" ? "دانلود متوقف شد (قابل ادامه)." : String(err?.message || err);
+      if (err?.message !== "CANCELLED") logEvent("error", "Pack download: " + msg);
       sendDownloadStatus({ active: false, fileName: resolved.fileName, percent: 0, downloadedMB: 0, totalMB: 0, speedMBs: 0, done: false, error: msg, savedPath: "" });
       return { ok: false, error: msg };
     }
@@ -1773,11 +2162,100 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle("download:set-bandwidth", async (_event, kbps) => {
+    globalBandwidthKBps = Math.max(0, Number(kbps) || 0);
+    writeSettings({ maxBandwidthKBps: globalBandwidthKBps });
+    return { ok: true, kbps: globalBandwidthKBps };
+  });
+
+  ipcMain.handle("models:verify-sha256", async (_event, filePath) => {
+    try {
+      const clean = path.resolve(String(filePath || ""));
+      if (!clean || !fs.existsSync(clean)) return { ok: false, error: "فایل یافت نشد." };
+      const sha256 = await computeFileSha256(clean);
+      return { ok: true, sha256 };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
   ipcMain.handle("app:get-autostart", async () => getAutoStartEnabled());
 
   ipcMain.handle("app:set-autostart", async (_event, enabled) => setAutoStartEnabled(enabled));
 
-  // ===== Direct Auto-Type into Word / ANY active Windows application =====
+  // ===== OS-level encrypted secrets IPC =====
+  ipcMain.handle("security:status", async () => getSecurityStatus());
+  ipcMain.handle("security:load-secrets", async () => loadSecrets());
+  ipcMain.handle("security:save-secrets", async (_event, secrets) => saveSecrets(secrets));
+  ipcMain.handle("security:clear-secrets", async () => clearSecrets());
+
+  // ===== GitHub Auto-Updater IPC =====
+  ipcMain.handle("updater:check", async () => await checkForUpdatesNow());
+  ipcMain.handle("updater:download", async () => await downloadUpdateNow());
+  ipcMain.handle("updater:install", async () => {
+    if (electronAutoUpdater && app.isPackaged) {
+      try {
+        electronAutoUpdater.quitAndInstall(false, true);
+      } catch (err) {
+        logEvent("error", "quitAndInstall failed: " + String(err?.message || err));
+      }
+    }
+  });
+  ipcMain.handle("updater:set-auto", async (_event, enabled) => {
+    const next = Boolean(enabled);
+    writeSettings({ autoUpdateEnabled: next });
+    return { ok: true, enabled: next };
+  });
+
+  // ===== Multi-Monitor & DPI IPC =====
+  ipcMain.handle("display:list", async () => listDisplaysInfo());
+  ipcMain.handle("display:set-target", async (_event, displayId) => {
+    const id = String(displayId || "primary");
+    writeSettings({ targetDisplayId: id });
+    if (typeof syncBoundsFn === "function") syncBoundsFn();
+    return { ok: true, displayId: id };
+  });
+
+  // ===== Customizable Global Hotkey IPC =====
+  ipcMain.handle("hotkey:get", async () => ({
+    accelerator: activeHotkeyAccelerator,
+    label: formatHotkeyLabel(activeHotkeyAccelerator),
+  }));
+  ipcMain.handle("hotkey:set", async (_event, accelerator) => registerGlobalHotkey(accelerator));
+
+  // ===== Scrubbed Diagnostics IPC =====
+  ipcMain.handle("diagnostics:get", async () => {
+    const primary = screen.getPrimaryDisplay();
+    const cpus = os.cpus() || [];
+    return {
+      appName: "Ava Flow",
+      appVersion: APP_VERSION,
+      platform: process.platform,
+      osRelease: os.release(),
+      arch: os.arch(),
+      electronVersion: process.versions.electron || "unknown",
+      cpuModel: cpus[0]?.model || "unknown",
+      cpuCores: cpus.length || 0,
+      ramTotalGB: Math.round((os.totalmem() / (1024 * 1024 * 1024)) * 10) / 10,
+      ramFreeGB: Math.round((os.freemem() / (1024 * 1024 * 1024)) * 10) / 10,
+      displayCount: screen.getAllDisplays().length,
+      primaryScaleFactor: primary.scaleFactor || 1,
+      autoStart: getAutoStartEnabled(),
+      safeStorageAvailable: getSecurityStatus().available,
+      lastError: lastDiagnosticError,
+      recentEvents: diagnosticEvents.slice(-20),
+    };
+  });
+
+  ipcMain.on("diagnostics:log", (_event, payload) => {
+    logEvent(payload?.level || "info", payload?.message || "");
+  });
+
+  // ===== Reliable Win32 Auto-Injection (HWND Restore + Modifier Release + SendInput Ctrl+V) =====
+  ipcMain.handle("system:remember-foreground", async () => {
+    await rememberForegroundWindowWin32();
+  });
+
   ipcMain.handle("system:type-text", async (_event, payload) => {
     try {
       const rawText = String(payload?.text || "");
@@ -1788,43 +2266,40 @@ function registerIpcHandlers() {
       const prevClipboard = restoreClipboard ? clipboard.readText() : "";
       clipboard.writeText(finalText);
 
-      // Ensure our transparent overlay does not hold keyboard focus when sending Ctrl+V
+      // Ensure our transparent overlay never keeps focus
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
         mainWindow.blur();
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 110));
-
-      await new Promise((resolve, reject) => {
-        const psCmd =
-          "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')";
-        execFile(
-          "powershell.exe",
-          ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd],
-          { timeout: 6000, windowsHide: true },
-          (err) => (err ? reject(err) : resolve()),
-        );
-      });
-
-      if (restoreClipboard) {
-        setTimeout(() => {
-          try {
-            if (clipboard.readText() === finalText) {
-              clipboard.writeText(prevClipboard);
+      if (process.platform === "win32") {
+        const result = await pasteIntoTargetWindowWin32(lastExternalHwnd);
+        if (restoreClipboard) {
+          setTimeout(() => {
+            try {
+              if (clipboard.readText() === finalText) {
+                clipboard.writeText(prevClipboard);
+              }
+            } catch {
+              // ignore clipboard restore race
             }
-          } catch {
-            // ignore clipboard restore race
-          }
-        }, 420);
+          }, 550);
+        }
+        return {
+          ok: true,
+          method: "win32-sendinput",
+          targetTitle: result.targetTitle || lastExternalTitle || "",
+        };
       }
 
-      return { ok: true };
+      return { ok: true, method: "clipboard-only" };
     } catch (err) {
-      return { ok: false, error: "خطا در تایپ خودکار: " + String(err?.message || err) };
+      const msg = String(err?.message || err);
+      logEvent("error", "Auto-type failed: " + msg);
+      return { ok: false, error: "خطا در تزریق خودکار متن: " + msg };
     }
   });
 
-  // ===== Game Mode / App Exclusion Rules =====
+  // ===== Game Mode / App Exclusion & Fullscreen Rules =====
   ipcMain.handle("rules:get-config", async () => {
     const s = readSettings();
     return {
@@ -1832,6 +2307,7 @@ function registerIpcHandlers() {
       autoHideFullscreen: Boolean(s.autoHideFullscreen),
       manualPaused: Boolean(s.manualPaused),
       hiddenByApp: currentHiddenByApp,
+      hiddenByFullscreen: currentHiddenByFullscreen,
     };
   });
 
@@ -1840,11 +2316,7 @@ function registerIpcHandlers() {
     const patch = {};
     if (Array.isArray(cfg?.excludedApps)) {
       patch.excludedApps = Array.from(
-        new Set(
-          cfg.excludedApps
-            .map((x) => normalizeProcName(x))
-            .filter(Boolean),
-        ),
+        new Set(cfg.excludedApps.map((x) => normalizeProcName(x)).filter(Boolean)),
       );
     }
     if (typeof cfg?.autoHideFullscreen === "boolean") {
@@ -1857,18 +2329,269 @@ function registerIpcHandlers() {
     startOrStopRulesWatcher();
     await checkRulesOnce();
     if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
-    return { ok: true, hiddenByApp: currentHiddenByApp };
+    return { ok: true, hiddenByApp: currentHiddenByApp, hiddenByFullscreen: currentHiddenByFullscreen };
   });
 
   ipcMain.handle("rules:list-running-apps", async () => {
     return await listWindowedProcessNames();
   });
 
+  ipcMain.handle("media:get-status", async () => {
+    return await queryMediaStatusWin32();
+  });
+
+  ipcMain.handle("network:get-status", async () => {
+    return detectVpnNetworkStatus();
+  });
+
   ipcMain.on("app:quit", () => app.quit());
 }
 
+// ===== Win32 Foreground HWND Memory & SendInput Ctrl+V =====
+let lastExternalHwnd = 0;
+let lastExternalTitle = "";
+
+function rememberForegroundWindowWin32() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve(null);
+    const ps = [
+      "Add-Type -TypeDefinition @'",
+      "using System; using System.Text; using System.Runtime.InteropServices;",
+      "public class AvaFg {",
+      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
+      "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);",
+      "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);",
+      "}",
+      "'@",
+      "$h=[AvaFg]::GetForegroundWindow()",
+      "$p=0; [void][AvaFg]::GetWindowThreadProcessId($h, [ref]$p)",
+      "$sb=New-Object System.Text.StringBuilder 256; [void][AvaFg]::GetWindowText($h,$sb,256)",
+      "Write-Output ($h.ToInt64().ToString() + '|' + $p + '|' + $sb.ToString())",
+    ].join("\\n");
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      { timeout: 3000, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout) return resolve(null);
+        const line = String(stdout).trim().split(/\\r?\\n/).pop() || "";
+        const parts = line.split("|");
+        const hwnd = Number(parts[0] || 0);
+        const pid = Number(parts[1] || 0);
+        const title = parts.slice(2).join("|").trim();
+        if (hwnd > 0 && pid !== process.pid) {
+          lastExternalHwnd = hwnd;
+          lastExternalTitle = title;
+        }
+        resolve({ hwnd: lastExternalHwnd, title: lastExternalTitle });
+      },
+    );
+  });
+}
+
+function pasteIntoTargetWindowWin32(targetHwnd) {
+  return new Promise((resolve, reject) => {
+    const hwndArg = Number(targetHwnd || 0);
+    const ps = [
+      "Add-Type -TypeDefinition @'",
+      "using System;",
+      "using System.Text;",
+      "using System.Threading;",
+      "using System.Runtime.InteropServices;",
+      "public class AvaPaste {",
+      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
+      "  [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
+      "  [DllImport(\\"user32.dll\\")] public static extern bool IsWindow(IntPtr hWnd);",
+      "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);",
+      "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);",
+      "  [DllImport(\\"user32.dll\\")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);",
+      "  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public KEYBDINPUT ki; }",
+      "  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }",
+      "  [DllImport(\\"user32.dll\\")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);",
+      "  static void ReleaseMod(byte vk) { keybd_event(vk, 0, 2, UIntPtr.Zero); }",
+      "  static INPUT KeyInput(ushort vk, uint flags) { INPUT inp = new INPUT(); inp.type = 1; inp.ki.wVk = vk; inp.ki.dwFlags = flags; return inp; }",
+      "  public static string FocusAndPaste(long target, int ownPid) {",
+      "    IntPtr h = new IntPtr(target);",
+      "    uint fpid = 0; IntPtr cur = GetForegroundWindow(); GetWindowThreadProcessId(cur, out fpid);",
+      "    if (target > 0 && IsWindow(h)) { SetForegroundWindow(h); } else if (cur != IntPtr.Zero && fpid != ownPid) { h = cur; }",
+      "    byte[] mods = new byte[] { 0x11, 0xA2, 0xA3, 0x10, 0xA0, 0xA1, 0x12, 0xA4, 0xA5, 0x20 };",
+      "    foreach (byte m in mods) { ReleaseMod(m); }",
+      "    Thread.Sleep(75);",
+      "    INPUT[] inputs = new INPUT[4];",
+      "    inputs[0] = KeyInput(0x11, 0);",
+      "    inputs[1] = KeyInput(0x56, 0);",
+      "    inputs[2] = KeyInput(0x56, 2);",
+      "    inputs[3] = KeyInput(0x11, 2);",
+      "    SendInput(4, inputs, Marshal.SizeOf(typeof(INPUT)));",
+      "    StringBuilder sb = new StringBuilder(256);",
+      "    if (h != IntPtr.Zero) GetWindowText(h, sb, 256);",
+      "    return sb.ToString();",
+      "  }",
+      "}",
+      "'@",
+      "$t = [AvaPaste]::FocusAndPaste(" + hwndArg + ", " + process.pid + ")",
+      "Write-Output $t",
+    ].join("\\n");
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      { timeout: 6500, windowsHide: true },
+      (err, stdout) => {
+        if (err) return reject(err);
+        resolve({ targetTitle: String(stdout || "").trim() });
+      },
+    );
+  });
+}
+
+// ===== GitHub Auto-Updater (https://github.com/fkpoub-byute/avaflow) =====
+let electronAutoUpdater = null;
+let lastUpdaterStatus = {
+  state: "idle",
+  currentVersion: APP_VERSION,
+  releaseUrl: GITHUB_REPO_URL + "/releases",
+};
+
+function emitUpdaterStatus(patch) {
+  lastUpdaterStatus = { ...lastUpdaterStatus, ...patch, currentVersion: APP_VERSION };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("updater:status", lastUpdaterStatus);
+  }
+}
+
+function initAutoUpdater() {
+  if (!app.isPackaged) return;
+  try {
+    const mod = require("electron-updater");
+    electronAutoUpdater = mod.autoUpdater;
+    if (!electronAutoUpdater) return;
+    electronAutoUpdater.autoDownload = false;
+    electronAutoUpdater.autoInstallOnAppQuit = true;
+    electronAutoUpdater.setFeedURL({
+      provider: "github",
+      owner: GITHUB_OWNER,
+      repo: GITHUB_REPO,
+    });
+    electronAutoUpdater.on("checking-for-update", () => {
+      emitUpdaterStatus({ state: "checking", message: "در حال بررسی مخزن GitHub..." });
+    });
+    electronAutoUpdater.on("update-available", (info) => {
+      emitUpdaterStatus({
+        state: "available",
+        latestVersion: info?.version || "",
+        releaseNotes: typeof info?.releaseNotes === "string" ? info.releaseNotes : "",
+        releaseUrl: GITHUB_REPO_URL + "/releases/latest",
+        message: "نسخه جدید آماده دانلود است.",
+      });
+    });
+    electronAutoUpdater.on("update-not-available", () => {
+      emitUpdaterStatus({
+        state: "not-available",
+        latestVersion: APP_VERSION,
+        message: "شما از آخرین نسخه استفاده می‌کنید.",
+      });
+    });
+    electronAutoUpdater.on("download-progress", (prog) => {
+      emitUpdaterStatus({
+        state: "downloading",
+        percent: Math.round(prog?.percent || 0),
+        message: "در حال دانلود به‌روزرسانی...",
+      });
+    });
+    electronAutoUpdater.on("update-downloaded", (info) => {
+      emitUpdaterStatus({
+        state: "downloaded",
+        latestVersion: info?.version || "",
+        percent: 100,
+        message: "به‌روزرسانی دانلود شد و آماده نصب است.",
+      });
+    });
+    electronAutoUpdater.on("error", (err) => {
+      const msg = String(err?.message || err);
+      logEvent("warn", "AutoUpdater error: " + msg);
+      emitUpdaterStatus({ state: "error", message: msg });
+    });
+  } catch (err) {
+    logEvent("warn", "electron-updater unavailable: " + String(err?.message || err));
+  }
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+async function checkForUpdatesNow() {
+  if (electronAutoUpdater && app.isPackaged) {
+    try {
+      await electronAutoUpdater.checkForUpdates();
+      return lastUpdaterStatus;
+    } catch (err) {
+      logEvent("warn", "electronAutoUpdater check failed: " + String(err?.message || err));
+    }
+  }
+  emitUpdaterStatus({ state: "checking", message: "در حال بررسی GitHub Releases..." });
+  try {
+    const rel = await fetchJsonText(GITHUB_RELEASES_API);
+    const latestTag = String(rel?.tag_name || "").replace(/^v/i, "");
+    const releaseUrl = rel?.html_url || GITHUB_REPO_URL + "/releases";
+    if (latestTag && compareSemver(latestTag, APP_VERSION) > 0) {
+      emitUpdaterStatus({
+        state: "available",
+        latestVersion: latestTag,
+        releaseNotes: String(rel?.body || "").slice(0, 600),
+        releaseUrl,
+        message: "نسخه جدید v" + latestTag + " در GitHub موجود است.",
+      });
+    } else {
+      emitUpdaterStatus({
+        state: "not-available",
+        latestVersion: latestTag || APP_VERSION,
+        releaseUrl,
+        message: "شما از آخرین نسخه استفاده می‌کنید.",
+      });
+    }
+    return lastUpdaterStatus;
+  } catch (err) {
+    const msg = String(err?.message || err);
+    emitUpdaterStatus({
+      state: "error",
+      releaseUrl: GITHUB_REPO_URL + "/releases",
+      message: msg.includes("404")
+        ? "هنوز نسخه Release در مخزن GitHub منتشر نشده است."
+        : "خطا در بررسی نسخه جدید: " + msg,
+    });
+    return lastUpdaterStatus;
+  }
+}
+
+async function downloadUpdateNow() {
+  if (electronAutoUpdater && app.isPackaged) {
+    try {
+      emitUpdaterStatus({ state: "downloading", percent: 0, message: "شروع دانلود..." });
+      await electronAutoUpdater.downloadUpdate();
+      return { ok: true };
+    } catch (err) {
+      const msg = String(err?.message || err);
+      emitUpdaterStatus({ state: "error", message: msg });
+      return { ok: false, error: msg };
+    }
+  }
+  if (lastUpdaterStatus.releaseUrl) {
+    shell.openExternal(lastUpdaterStatus.releaseUrl);
+  }
+  return { ok: false, error: "دانلود مستقیم در نسخه نصب‌شده (.EXE) فعال است." };
+}
+
+// ===== Native Fullscreen & Game Mode Watcher =====
 let rulesWatchTimer = null;
 let currentHiddenByApp = "";
+let currentHiddenByFullscreen = false;
 
 function normalizeProcName(name) {
   return String(name || "")
@@ -1917,11 +2640,59 @@ function listAllRunningProcessNames() {
   });
 }
 
+function checkIsForegroundFullscreenWin32() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve(false);
+    const ps = [
+      "Add-Type -TypeDefinition @'",
+      "using System;",
+      "using System.Text;",
+      "using System.Runtime.InteropServices;",
+      "public class AvaFs {",
+      "  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }",
+      "  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }",
+      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
+      "  [DllImport(\\"user32.dll\\")] public static extern bool GetWindowRect(IntPtr h, out RECT r);",
+      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);",
+      "  [DllImport(\\"user32.dll\\")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);",
+      "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);",
+      "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int n);",
+      "  public static bool IsFs(int ownPid) {",
+      "    IntPtr h = GetForegroundWindow();",
+      "    if (h == IntPtr.Zero) return false;",
+      "    uint pid = 0; GetWindowThreadProcessId(h, out pid);",
+      "    if (pid == ownPid) return false;",
+      "    StringBuilder cls = new StringBuilder(128); GetClassName(h, cls, 128);",
+      "    string c = cls.ToString();",
+      "    if (c == \\"Progman\\" || c == \\"WorkerW\\" || c == \\"Shell_TrayWnd\\" || c == \\"Shell_SecondaryTrayWnd\\") return false;",
+      "    RECT r; if (!GetWindowRect(h, out r)) return false;",
+      "    IntPtr mon = MonitorFromWindow(h, 2);",
+      "    MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));",
+      "    if (!GetMonitorInfo(mon, ref mi)) return false;",
+      "    return r.Left <= mi.rcMonitor.Left + 2 && r.Top <= mi.rcMonitor.Top + 2 && r.Right >= mi.rcMonitor.Right - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2;",
+      "  }",
+      "}",
+      "'@",
+      "if ([AvaFs]::IsFs(" + process.pid + ")) { Write-Output '1' } else { Write-Output '0' }",
+    ].join("\\n");
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      { timeout: 3000, windowsHide: true },
+      (err, stdout) => {
+        if (err) return resolve(false);
+        resolve(String(stdout || "").trim() === "1");
+      },
+    );
+  });
+}
+
 function notifyRulesStatus() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const s = readSettings();
   mainWindow.webContents.send("rules:status", {
     hiddenByApp: currentHiddenByApp,
+    hiddenByFullscreen: currentHiddenByFullscreen,
     manualPaused: Boolean(s.manualPaused),
   });
 }
@@ -1931,6 +2702,7 @@ async function checkRulesOnce() {
   const s = readSettings();
   const excluded = Array.isArray(s.excludedApps) ? s.excludedApps.map(normalizeProcName).filter(Boolean) : [];
   const manualPaused = Boolean(s.manualPaused);
+  const autoHideFs = Boolean(s.autoHideFullscreen);
 
   let matched = "";
   if (excluded.length > 0) {
@@ -1943,9 +2715,15 @@ async function checkRulesOnce() {
     }
   }
 
-  const shouldHide = manualPaused || Boolean(matched);
-  const changed = matched !== currentHiddenByApp;
+  let fsHidden = false;
+  if (!matched && !manualPaused && autoHideFs) {
+    fsHidden = await checkIsForegroundFullscreenWin32();
+  }
+
+  const shouldHide = manualPaused || Boolean(matched) || fsHidden;
+  const changed = matched !== currentHiddenByApp || fsHidden !== currentHiddenByFullscreen;
   currentHiddenByApp = matched;
+  currentHiddenByFullscreen = fsHidden;
 
   if (shouldHide) {
     if (mainWindow.isVisible()) mainWindow.hide();
@@ -1968,11 +2746,128 @@ function startOrStopRulesWatcher() {
   if (hasRules && !rulesWatchTimer) {
     rulesWatchTimer = setInterval(() => {
       checkRulesOnce().catch(() => {});
-    }, 3500);
+    }, 2500);
   } else if (!hasRules && rulesWatchTimer) {
     clearInterval(rulesWatchTimer);
     rulesWatchTimer = null;
   }
+}
+
+// ===== Live System State Watchers: Media (Music) & VPN/Network =====
+let liveWatchTimer = null;
+let liveWatchBusy = false;
+let lastMediaStatus = { playing: false, title: "", artist: "", sourceApp: "" };
+let lastVpnStatus = { vpnConnected: false, vpnAdapter: "" };
+const VPN_ADAPTER_REGEX =
+  /tun|tap|wg|wireguard|openvpn|proton|nord|mullvad|windscribe|warp|cloudflare|clash|v2ray|xray|sing-box|singbox|hiddify|nekoray|nekobox|anyconnect|cisco|tailscale|zerotier|outline|psiphon|ppp|sstp/i;
+
+function detectVpnNetworkStatus() {
+  try {
+    const ifaces = os.networkInterfaces() || {};
+    for (const name of Object.keys(ifaces)) {
+      if (!VPN_ADAPTER_REGEX.test(name)) continue;
+      const addrs = Array.isArray(ifaces[name]) ? ifaces[name] : [];
+      const active = addrs.some((a) => a && !a.internal && (a.family === "IPv4" || a.family === "IPv6"));
+      if (active) {
+        return { vpnConnected: true, vpnAdapter: name };
+      }
+    }
+  } catch {
+    // ignore interface errors
+  }
+  return { vpnConnected: false, vpnAdapter: "" };
+}
+
+function queryMediaStatusWin32() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") {
+      return resolve({ playing: false, title: "", artist: "", sourceApp: "" });
+    }
+    const ps = [
+      "try {",
+      "  Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null",
+      "  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]",
+      "  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]",
+      "  Function Await($WinRtTask, $ResultType) {",
+      "    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)",
+      "    $netTask = $asTask.Invoke($null, @($WinRtTask))",
+      "    $netTask.Wait(1800) | Out-Null",
+      "    return $netTask.Result",
+      "  }",
+      "  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])",
+      "  if (-not $mgr) { Write-Output '{}'; exit }",
+      "  $session = $mgr.GetCurrentSession()",
+      "  if (-not $session) { Write-Output '{}'; exit }",
+      "  $info = $session.GetPlaybackInfo()",
+      "  $playing = ($info -and $info.PlaybackStatus.ToString() -eq 'Playing')",
+      "  $title = ''; $artist = ''; $src = ''",
+      "  if ($playing) {",
+      "    try { $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); if ($props) { $title = [string]$props.Title; $artist = [string]$props.Artist } } catch {}",
+      "    try { $src = [string]$session.SourceAppUserModelId } catch {}",
+      "  }",
+      "  @{ playing = [bool]$playing; title = $title; artist = $artist; sourceApp = $src } | ConvertTo-Json -Compress",
+      "} catch { Write-Output '{}' }",
+    ].join("\\n");
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      { timeout: 3200, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout) return resolve({ playing: false, title: "", artist: "", sourceApp: "" });
+        try {
+          const line = String(stdout).trim().split(/\\r?\\n/).pop() || "{}";
+          const parsed = JSON.parse(line);
+          resolve({
+            playing: Boolean(parsed.playing),
+            title: String(parsed.title || "").slice(0, 120),
+            artist: String(parsed.artist || "").slice(0, 80),
+            sourceApp: String(parsed.sourceApp || "").slice(0, 80),
+          });
+        } catch {
+          resolve({ playing: false, title: "", artist: "", sourceApp: "" });
+        }
+      },
+    );
+  });
+}
+
+async function pollLiveStatesOnce() {
+  if (liveWatchBusy || !mainWindow || mainWindow.isDestroyed()) return;
+  liveWatchBusy = true;
+  try {
+    const vpn = detectVpnNetworkStatus();
+    if (vpn.vpnConnected !== lastVpnStatus.vpnConnected || vpn.vpnAdapter !== lastVpnStatus.vpnAdapter) {
+      lastVpnStatus = vpn;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("network:status", vpn);
+      }
+    }
+    if (process.platform === "win32" && mainWindow.isVisible()) {
+      const media = await queryMediaStatusWin32();
+      if (
+        media.playing !== lastMediaStatus.playing ||
+        media.title !== lastMediaStatus.title ||
+        media.artist !== lastMediaStatus.artist
+      ) {
+        lastMediaStatus = media;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("media:status", media);
+        }
+      }
+    }
+  } catch {
+    // ignore transient poll errors
+  } finally {
+    liveWatchBusy = false;
+  }
+}
+
+function startLiveStateWatcher() {
+  if (liveWatchTimer) return;
+  pollLiveStatesOnce().catch(() => {});
+  liveWatchTimer = setInterval(() => {
+    pollLiveStatesOnce().catch(() => {});
+  }, 3500);
 }
 
 app.whenReady().then(async () => {
@@ -1983,10 +2878,14 @@ app.whenReady().then(async () => {
     callback(permission === "media" || permission === "microphone");
   });
 
+  const s = readSettings();
+  globalBandwidthKBps = Math.max(0, Number(s.maxBandwidthKBps || 0));
+  activeHotkeyAccelerator = String(s.hotkeyAccelerator || "CommandOrControl+Space");
+
   try {
     await startLocalHttpServer();
   } catch (err) {
-    dialog.showErrorBox("AvaFlow Error", "خطا در راه‌اندازی سرور داخلی: " + (err?.message || err));
+    dialog.showErrorBox("Ava Flow Error", "خطا در راه‌اندازی سرور داخلی: " + (err?.message || err));
     app.quit();
     return;
   }
@@ -1995,15 +2894,16 @@ app.whenReady().then(async () => {
   createOverlayWindow();
   setupTray();
   startOrStopRulesWatcher();
+  startLiveStateWatcher();
   checkRulesOnce().catch(() => {});
+  initAutoUpdater();
+  registerGlobalHotkey(activeHotkeyAccelerator);
 
-  globalShortcut.register("CommandOrControl+Space", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const s = readSettings();
-    if (s.manualPaused || currentHiddenByApp) return;
-    if (!mainWindow.isVisible()) mainWindow.showInactive();
-    mainWindow.webContents.send("hotkey:toggle-record");
-  });
+  if (s.autoUpdateEnabled !== false) {
+    setTimeout(() => {
+      checkForUpdatesNow().catch(() => {});
+    }, 6500);
+  }
 });
 
 app.on("will-quit", () => {
@@ -2012,6 +2912,10 @@ app.on("will-quit", () => {
   if (rulesWatchTimer) {
     clearInterval(rulesWatchTimer);
     rulesWatchTimer = null;
+  }
+  if (liveWatchTimer) {
+    clearInterval(liveWatchTimer);
+    liveWatchTimer = null;
   }
   if (localServer) {
     try { localServer.close(); } catch {}
@@ -2102,28 +3006,149 @@ if not exist "node_modules\\electron" (
 start "" cmd /c "npm start"
 `;
 
-const README_FA = `آوا آیسلند (AvaFlow Desktop v2.1) - نسخه دسکتاپ واقعی ویندوز
-=============================================================
+const README_FA = `آوا فلو (Ava Flow Desktop v2.2.0) - نسخه دسکتاپ تجاری ویندوز
+================================================================
 
-ویژگی‌های جدید نسخه ۲.۱:
-- پشتیبانی از تمام APIهای دلخواه (Groq، OpenRouter، گیت‌وی‌های ایرانی، Deepgram، HuggingFace و REST شخصی)
-- پروکسی داخلی ضد-CORS برای اتصال بی‌دردسر به سرویس‌های شخصی و ایرانی
-- تنظیمات اختصاصی API برای تبدیل متن به صوت (TTS) + حالت رایگان مرورگر
-- جابه‌جایی آزاد داینامیک آیسلند در نوار بالای صفحه با کشیدن و رها کردن (Drag)
-- تشخیص دقیق سخت‌افزار با VRAM واقعی (nvidia-smi / WMI)، رم آزاد و فضای دیسک
-- نصب یک‌پک کامل مدل لوکال + موتور whisper-cli + پیش‌نیاز ffmpeg با قابلیت تعیین محل نصب و حذف کامل
-- انتخاب آینه دانلود (HuggingFace / hf-mirror / لینک آینه دلخواه ایرانی)
-- نمایش و مدیریت مصرف توکن‌ها (STT / Transform / TTS)
-- بهینه‌سازی جدی مصرف CPU و رم (کاهش نرخ رندر در حالت آرام و توقف در حالت مخفی)
+ویژگی‌های نسخه ۲.۲.۰:
+- آپدیت خودکار از مخزن GitHub (https://github.com/fkpoub-byute/avaflow) با electron-updater
+- تزریق مستقیم متن به Word و هر برنامه فعال ویندوز با Win32 SendInput + بازیابی فوکوس پنجره قبلی (HWND)
+- رمزنگاری کلیدهای API با Windows DPAPI (Electron safeStorage)
+- دانلود مدل با ادامه خودکار (HTTP Range Resume)، محدودیت پهنای باند و بررسی SHA-256
+- تشخیص هوشمند تمام‌صفحه (بازی، فیلم، ارائه) + لیست استثناء .EXE
+- انتخاب نمایشگر در سیستم‌های چندمانیتوره با تنظیم DPI
+- میانبر سراسری قابل شخصی‌سازی با محافظت در برابر تداخل کلیدها
+- هماهنگی خودکار تم‌ها با تقویم شمسی (رویدادها، فصول و تم‌های مینیمال)
+- فایل GitHub Actions آماده (.github/workflows/release-windows.yml) برای ساخت خودکار EXE و انتشار Release
+
+نحوه انتشار آپدیت خودکار در GitHub:
+1. محتویات این پوشه را در مخزن github.com/fkpoub-byute/avaflow قرار دهید.
+2. یک تگ با فرمت v2.2.0 یا جدیدتر Push کنید (مثلاً: git tag v2.2.1 && git push --tags).
+3. GitHub Actions به‌صورت خودکار AvaFlow-Setup.exe و latest.yml را منتشر می‌کند و کاربران به‌صورت خودکار آپدیت می‌شوند.
+
+پشتیبانی و گزارش باگ: ali.1600.ashrafi@gmail.com
 `;
 
+const CODE_SIGNING_GUIDE_FA = `راهنمای امضای دیجیتال نصاب ویندوز (Code Signing) - آوا فلو
+============================================================
+
+چرا امضای دیجیتال لازم است؟
+بدون گواهی Code Signing معتبر (OV/EV یا Azure Trusted Signing)، ویندوز هنگام اجرای اول
+فایل AvaFlow-Setup.exe پیام هشدار SmartScreen ("Windows protected your PC") نمایش می‌دهد.
+
+روش اول (پیشنهادی - انتشار خودکار در GitHub Actions):
+1. یک گواهی Code Signing معتبر (فرمت .pfx) تهیه کنید (مثلاً Sectigo، DigiCert، Certum یا Azure Trusted Signing).
+2. فایل .pfx را به Base64 تبدیل کنید (در PowerShell ویندوز):
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx")) | Set-Clipboard
+3. در مخزن GitHub خود به مسیر زیر بروید:
+   Settings -> Secrets and variables -> Actions -> New repository secret
+4. دو Secret زیر را اضافه کنید:
+   - CSC_LINK : مقدار Base64 فایل .pfx
+   - CSC_KEY_PASSWORD : رمز عبور فایل .pfx
+5. از این به بعد با Push هر تگ جدید (مثلاً git tag v2.2.1 && git push --tags)،
+   فایل AvaFlow-Setup.exe به‌صورت خودکار با الگوریتم SHA-256 امضای دیجیتال می‌شود.
+   (اگر این دو Secret تنظیم نشده باشند، بیلد همچنان بدون خطا و به‌صورت Unsigned ساخته می‌شود.)
+
+روش دوم (تست داخلی روی سیستم خودتان با گواهی Self-Signed):
+روی فایل Sign_SelfTest.ps1 کلیک‌راست کرده و Run with PowerShell را انتخاب کنید تا
+یک گواهی تستی محلی ساخته و فایل dist-exe\\AvaFlow-Setup.exe را امضا کند.
+توجه: گواهی Self-Signed فقط روی همین رایانه معتبر است و برای انتشار عمومی نیاز به گواهی تجاری است.
+
+پشتیبانی: ali.1600.ashrafi@gmail.com
+`;
+
+const SIGN_SELFTEST_PS1 = `# Ava Flow - Local Self-Signed Code Signing Script (Internal Testing Only)
+$ErrorActionPreference = "Stop"
+$exePath = Join-Path $PSScriptRoot "dist-exe\\AvaFlow-Setup.exe"
+if (-not (Test-Path $exePath)) {
+  Write-Host "File not found: $exePath" -ForegroundColor Yellow
+  Write-Host "Please run Build_AvaFlow_EXE.bat first." -ForegroundColor Yellow
+  pause
+  exit 1
+}
+
+$cert = Get-ChildItem Cert:\\CurrentUser\\My -CodeSigningCert | Where-Object { $_.Subject -eq "CN=Ava Flow Dev" } | Select-Object -First 1
+if (-not $cert) {
+  Write-Host "Creating self-signed certificate 'CN=Ava Flow Dev'..." -ForegroundColor Cyan
+  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Ava Flow Dev" -CertStoreLocation Cert:\\CurrentUser\\My -NotAfter (Get-Date).AddYears(2)
+}
+
+Write-Host "Signing $exePath with SHA-256..." -ForegroundColor Cyan
+$sig = Set-AuthenticodeSignature -FilePath $exePath -Certificate $cert -HashAlgorithm SHA256
+Write-Host ("Status: " + $sig.Status + " | " + $sig.StatusMessage) -ForegroundColor Green
+pause
+`;
+
+const GITHUB_WORKFLOW_YML = `name: Build and Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build and publish AvaFlow-Setup.exe + latest.yml
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: \${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: \${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
+            Write-Host "CSC_LINK secret not set; building unsigned installer (see CODE_SIGNING_GUIDE_FA.txt)."
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+          } else {
+            Write-Host "CSC_LINK detected; signing installer with SHA-256 certificate."
+          }
+          npx electron-builder --win nsis --publish always
+        shell: pwsh
+`;
+
+function readOptionalPublicFile(relName: string): Buffer | null {
+  try {
+    const full = nodePath.resolve(process.cwd(), "public", relName);
+    if (nodeFs.existsSync(full)) return nodeFs.readFileSync(full);
+  } catch {
+    // ignore missing optional asset
+  }
+  return null;
+}
+
 export function getElectronPackageFiles(): ZipEntry[] {
-  return [
+  const entries: ZipEntry[] = [
     { name: "package.json", data: Buffer.from(PACKAGE_JSON, "utf8") },
     { name: "electron/preload.cjs", data: Buffer.from(PRELOAD_CJS, "utf8") },
     { name: "electron/main.cjs", data: Buffer.from(MAIN_CJS, "utf8") },
     { name: "Build_AvaFlow_EXE.bat", data: Buffer.from(BUILD_EXE_BAT.replace(/\r?\n/g, "\r\n"), "utf8") },
     { name: "Run_Now.bat", data: Buffer.from(RUN_NOW_BAT.replace(/\r?\n/g, "\r\n"), "utf8") },
+    { name: "Sign_SelfTest.ps1", data: Buffer.from("\uFEFF" + SIGN_SELFTEST_PS1.replace(/\r?\n/g, "\r\n"), "utf8") },
+    { name: "CODE_SIGNING_GUIDE_FA.txt", data: Buffer.from("\uFEFF" + CODE_SIGNING_GUIDE_FA.replace(/\r?\n/g, "\r\n"), "utf8") },
     { name: "README_FA.txt", data: Buffer.from("\uFEFF" + README_FA.replace(/\r?\n/g, "\r\n"), "utf8") },
+    { name: ".github/workflows/release-windows.yml", data: Buffer.from(GITHUB_WORKFLOW_YML, "utf8") },
   ];
+
+  const icoBuf = readOptionalPublicFile("icon.ico");
+  if (icoBuf) entries.push({ name: "build/icon.ico", data: icoBuf });
+  const pngBuf = readOptionalPublicFile("icon.png");
+  if (pngBuf) entries.push({ name: "build/icon.png", data: pngBuf });
+  const trayBuf = readOptionalPublicFile("tray-icon.png");
+  if (trayBuf) entries.push({ name: "electron/tray.png", data: trayBuf });
+
+  return entries;
 }

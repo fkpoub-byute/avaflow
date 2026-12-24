@@ -13,8 +13,9 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 
-// Allow larger JSON payloads for audio clips (base64 up to ~35MB)
+// Allow larger payloads for audio clips (base64 up to ~35MB) and form-based file downloads
 app.use(express.json({ limit: "40mb" }));
+app.use(express.urlencoded({ extended: false, limit: "10mb" }));
 
 // Shared standard client for text post-processing (gemini-helium)
 const ai = new GoogleGenAI({
@@ -37,27 +38,56 @@ const audioAi = new GoogleGenAI({
   },
 });
 
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20 MB strict limit
+
 const ALLOWED_AUDIO_MIME_PREFIXES = [
   "audio/webm",
   "audio/mp3",
   "audio/mpeg",
   "audio/wav",
   "audio/x-wav",
+  "audio/wave",
   "audio/ogg",
+  "audio/opus",
   "audio/mp4",
   "audio/m4a",
   "audio/x-m4a",
   "audio/aac",
+  "audio/x-aac",
   "audio/flac",
-  "video/webm",
+  "audio/x-flac",
+  "audio/x-ms-wma",
+  "audio/amr",
 ];
+
+function isDisallowedNonAudioBuffer(buf: Buffer): boolean {
+  if (buf.length < 4) return false;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true; // PNG
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true; // JPEG
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true; // GIF
+  if (buf[0] === 0x42 && buf[1] === 0x4d) return true; // BMP
+  if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return true; // PDF
+  if (
+    buf.length >= 12 &&
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) {
+    return true; // WEBP
+  }
+  const head = buf.subarray(0, 32).toString("utf8").trimStart().toLowerCase();
+  if (head.startsWith("<?xml") || head.startsWith("<svg") || head.startsWith("<!doctype html") || head.startsWith("<html")) {
+    return true;
+  }
+  return false;
+}
 
 function normalizeMimeType(raw: string): string {
   const base = raw.split(";")[0].trim().toLowerCase();
   if (base === "audio/mpeg" || base === "audio/mp3") return "audio/mp3";
-  if (base === "audio/x-wav") return "audio/wav";
+  if (base === "audio/x-wav" || base === "audio/wave") return "audio/wav";
   if (base === "audio/m4a" || base === "audio/x-m4a") return "audio/mp4";
-  if (base === "video/webm") return "audio/webm";
+  if (base === "audio/x-flac") return "audio/flac";
+  if (base === "audio/x-aac") return "audio/aac";
   return base;
 }
 
@@ -206,6 +236,32 @@ app.get("/api/export/windows-package", async (_req, res) => {
     const msg = err instanceof Error ? err.message : "خطا در ساخت پکیج دسکتاپ ویندوز.";
     console.error("[export/windows-package] error:", msg);
     return res.status(500).json({ error: msg });
+  }
+});
+
+app.post("/api/export/text", (req, res) => {
+  try {
+    const content = typeof req.body?.content === "string" ? req.body.content : "";
+    const rawName = typeof req.body?.filename === "string" ? req.body.filename : "ava-output.txt";
+    const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "ava-output.txt";
+    const rawMime = typeof req.body?.mime === "string" ? req.body.mime : "text/plain;charset=utf-8";
+    const allowedMimes = [
+      "text/plain;charset=utf-8",
+      "text/markdown;charset=utf-8",
+      "text/vtt;charset=utf-8",
+      "application/json",
+      "application/json;charset=utf-8",
+    ];
+    const safeMime = allowedMimes.includes(rawMime.toLowerCase()) ? rawMime : "text/plain;charset=utf-8";
+    const needsBom = safeMime.startsWith("text/");
+    const payload = Buffer.from((needsBom ? "\uFEFF" : "") + content, "utf8");
+    res.setHeader("Content-Type", safeMime);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+    res.setHeader("Content-Length", String(payload.length));
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(payload);
+  } catch {
+    return res.status(500).json({ error: "خطا در آماده‌سازی فایل خروجی." });
   }
 });
 
@@ -422,7 +478,7 @@ app.post("/api/transcribe", async (req, res) => {
 
     const baseMime = mimeType.split(";")[0].trim().toLowerCase();
     if (!ALLOWED_AUDIO_MIME_PREFIXES.includes(baseMime)) {
-      return res.status(400).json({ error: `فرمت صوتی پشتیبانی نمی‌شود: ${baseMime}` });
+      return res.status(400).json({ error: `فقط فایل صوتی مجاز است. فرمت پشتیبانی نمی‌شود: ${baseMime}` });
     }
 
     const normalizedMime = normalizeMimeType(baseMime);
@@ -430,6 +486,14 @@ app.post("/api/transcribe", async (req, res) => {
 
     if (cleanedBase64.length < 100) {
       return res.status(400).json({ error: "فایل صوتی خیلی کوتاه یا خالی است." });
+    }
+
+    const decodedBuf = Buffer.from(cleanedBase64, "base64");
+    if (decodedBuf.length > MAX_AUDIO_BYTES) {
+      return res.status(413).json({ error: "حجم فایل صوتی نباید بیشتر از ۲۰ مگابایت باشد." });
+    }
+    if (isDisallowedNonAudioBuffer(decodedBuf)) {
+      return res.status(400).json({ error: "محتوای فایل ارسالی صوت معتبر نیست (تصویر یا سند شناسایی شد)." });
     }
 
     const safeLang = language === "en-US" ? "en-US" : "fa-IR";

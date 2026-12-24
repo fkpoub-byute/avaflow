@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AudioLines,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,7 @@ import {
   Palette,
   Pin,
   Settings2,
+  ShieldCheck,
   Square,
   Upload,
   X,
@@ -42,24 +44,14 @@ import { CommandPalette, type CommandItem } from "./CommandPalette";
 import { DotMatrixFace } from "./DotMatrixFace";
 import { IslandAuraCanvas } from "./IslandAuraCanvas";
 import { SeasonalOrnament } from "./SeasonalOrnament";
+import { AppearanceTab } from "./tabs/AppearanceTab";
+import { EngineTab } from "./tabs/EngineTab";
+import { HistoryTab } from "./tabs/HistoryTab";
+import { InfoTab } from "./tabs/InfoTab";
+import { ModelsTab } from "./tabs/ModelsTab";
 import { StudioTab } from "./tabs/StudioTab";
-
-// Lazy-load secondary tabs to keep the floating Island initial bundle ultra-lean
-const AppearanceTab = lazy(() =>
-  import("./tabs/AppearanceTab").then((m) => ({ default: m.AppearanceTab })),
-);
-const EngineTab = lazy(() =>
-  import("./tabs/EngineTab").then((m) => ({ default: m.EngineTab })),
-);
-const HistoryTab = lazy(() =>
-  import("./tabs/HistoryTab").then((m) => ({ default: m.HistoryTab })),
-);
-const ModelsTab = lazy(() =>
-  import("./tabs/ModelsTab").then((m) => ({ default: m.ModelsTab })),
-);
-const WindowsTab = lazy(() =>
-  import("./tabs/WindowsTab").then((m) => ({ default: m.WindowsTab })),
-);
+import { TtsComingSoonTab } from "./tabs/TtsComingSoonTab";
+import { WindowsTab } from "./tabs/WindowsTab";
 
 interface DynamicIslandProps {
   expanded: boolean;
@@ -136,15 +128,18 @@ interface DynamicIslandProps {
   onStartFocus: (minutes: number) => void;
   onToggleFocusPause: () => void;
   onResetFocus: () => void;
+  onOpenOnboarding: () => void;
 }
 
 const TABS: { id: IslandTab; label: string; icon: typeof Mic }[] = [
   { id: "studio", label: "ضبط و متن", icon: Mic },
+  { id: "tts", label: "متن به صوت", icon: AudioLines },
   { id: "engine", label: "موتور و API", icon: Settings2 },
   { id: "models", label: "مدل لوکال", icon: Cpu },
   { id: "history", label: "تاریخچه", icon: History },
   { id: "appearance", label: "چهره و تم", icon: Palette },
   { id: "windows", label: "نسخه ویندوز", icon: MonitorDown },
+  { id: "info", label: "اطلاعات", icon: ShieldCheck },
 ];
 
 export function DynamicIsland(props: DynamicIslandProps) {
@@ -240,6 +235,22 @@ export function DynamicIsland(props: DynamicIslandProps) {
         label: appearance.autoHideTop ? "غیرفعال کردن جمع‌شدن خودکار بالا" : "فعال کردن جمع‌شدن خودکار بالا",
         keywords: "hide top auto جمع شدن بالا",
         onRun: () => props.onAppearanceChange({ autoHideTop: !appearance.autoHideTop }),
+      },
+      {
+        id: "cmd-calendar-sync",
+        group: "ظاهر",
+        label: appearance.autoCalendarTheme
+          ? "خاموش کردن هماهنگی با تقویم شمسی"
+          : "روشن کردن هماهنگی خودکار با تقویم شمسی",
+        keywords: "calendar jalali شمسی تقویم فصل نوروز یلدا",
+        onRun: () => props.onAppearanceChange({ autoCalendarTheme: !appearance.autoCalendarTheme }),
+      },
+      {
+        id: "cmd-onboarding",
+        group: "راهنما",
+        label: "باز کردن راهنمای راه‌اندازی اولیه (۳ مرحله)",
+        keywords: "onboarding setup wizard راهنما راه اندازی",
+        onRun: () => props.onOpenOnboarding(),
       },
       {
         id: "cmd-focus-25",
@@ -697,7 +708,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
             onHoverChangeRef.current(true);
             setDwellActive(false);
           }}
-          aria-label="نوار باز کردن آوا آیسلند"
+          aria-label="نوار باز کردن آوا فلو"
           style={
             isTopBar
               ? {
@@ -733,7 +744,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
         style={{
           ...topJustifyStyle,
           ...(isTopBar && expanded
-            ? { width: "min(820px, calc(100vw - 24px))" }
+            ? { width: "min(890px, calc(100vw - 24px))" }
             : isTopBar
               ? { width: "fit-content" }
               : {}),
@@ -870,7 +881,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
                 }
               }}
               className="flex items-center justify-center rounded-xl focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40 cursor-pointer shrink-0"
-              aria-label="چهره رباتی آوا آیسلند"
+              aria-label="چهره رباتی آوا فلو"
             >
               <DotMatrixFace
                 emotion={peeking && !hovered ? peekEmotion : emotion}
@@ -946,7 +957,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
               <div className="min-w-0 hidden sm:block">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-zinc-100 whitespace-nowrap leading-tight">
-                    آوا آیسلند
+                    آوا فلو
                   </span>
                   {clockText && (
                     <span className="text-[11px] font-mono tabular-nums text-zinc-500 whitespace-nowrap">
@@ -1187,7 +1198,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
         {expanded && (
           <div className="animate-panel-in">
             <nav
-              aria-label="بخش‌های آوا آیسلند"
+              aria-label="بخش‌های آوا فلو"
               className="flex items-center justify-between gap-2 overflow-x-auto px-4 py-2.5 border-b border-white/[0.07] island-scroll"
             >
               <div className="flex items-center gap-1 shrink-0">
@@ -1285,14 +1296,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
                 />
               )}
 
-              <Suspense
-                fallback={
-                  <div className="py-12 text-center text-xs text-zinc-500">
-                    در حال بارگذاری بخش...
-                  </div>
-                }
-              >
-                {activeTab === "engine" && (
+              {activeTab === "engine" && (
                   <EngineTab
                     config={props.engineConfig}
                     onChange={props.onEngineConfigChange}
@@ -1342,15 +1346,29 @@ export function DynamicIsland(props: DynamicIslandProps) {
                   />
                 )}
 
+                {activeTab === "tts" && <TtsComingSoonTab />}
+
                 {activeTab === "windows" && (
                   <WindowsTab
                     appearance={appearance}
                     engine={props.engineConfig}
                     onAppearanceChange={props.onAppearanceChange}
+                    onOpenOnboarding={props.onOpenOnboarding}
+                    onOpenInfo={() => onTabChange("info")}
                     onNotify={props.onNotify}
                   />
                 )}
-              </Suspense>
+
+                {activeTab === "info" && (
+                  <InfoTab
+                    appearance={appearance}
+                    engineConfig={props.engineConfig}
+                    hardware={props.hardware}
+                    lastError={props.errorMessage}
+                    onOpenOnboarding={props.onOpenOnboarding}
+                    onNotify={props.onNotify}
+                  />
+                )}
             </div>
           </div>
         )}

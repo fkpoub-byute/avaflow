@@ -35,6 +35,11 @@ import {
   formatAsVtt,
   getActiveEngineBadge,
 } from "../../utils/customProvider";
+import {
+  AUDIO_FILE_ACCEPT,
+  MAX_AUDIO_DURATION_LABEL,
+  MAX_AUDIO_FILE_SIZE_MB,
+} from "../../utils/audioValidation";
 import { estimateReadingTimeLabel, normalizePersianText } from "../../utils/persianText";
 
 interface StudioTabProps {
@@ -290,6 +295,7 @@ export function StudioTab({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isRecording || isProcessing}
+            title={`فقط فایل صوتی · حداکثر ${MAX_AUDIO_FILE_SIZE_MB} مگابایت و ${MAX_AUDIO_DURATION_LABEL}`}
             className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
           >
             <FileAudio className="h-3.5 w-3.5" />
@@ -298,7 +304,7 @@ export function StudioTab({
           <input
             ref={fileInputRef}
             type="file"
-            accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac"
+            accept={AUDIO_FILE_ACCEPT}
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -428,7 +434,7 @@ export function StudioTab({
               ? processingLabel
               : isRecording
                 ? "در حال شنیدن صدای شما... پس از پایان، دکمه توقف را بزنید."
-                : "روی «شروع ضبط صدا» بزنید، میانبر Ctrl+Space را فشار دهید، با Ctrl+K جستجو کنید یا یک فایل صوتی را روی آیسلند رها کنید..."
+                : `روی «شروع ضبط صدا» بزنید، میانبر Ctrl+Space را فشار دهید، یا فقط فایل صوتی (حداکثر ${MAX_AUDIO_FILE_SIZE_MB} مگابایت / ${MAX_AUDIO_DURATION_LABEL}) را روی آیسلند رها کنید...`
           }
           rows={6}
           dir="auto"
