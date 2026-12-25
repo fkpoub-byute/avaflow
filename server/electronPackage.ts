@@ -3807,6 +3807,9 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          PUBLIC_RELEASE_REPO: \${{ secrets.PUBLIC_RELEASE_REPO }}
+          PUBLIC_RELEASE_TOKEN: \${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          SOURCE_REPO: \${{ github.repository }}
           REF_NAME: \${{ github.ref_name }}
           REF_TYPE: \${{ github.ref_type }}
         run: |
@@ -3817,6 +3820,45 @@ jobs:
           $ymlPath = "dist-exe/latest.yml"
           $assets = @($exePath)
           if (Test-Path $ymlPath) { $assets += $ymlPath }
+          $usePublicRepo = (-not [string]::IsNullOrWhiteSpace($env:PUBLIC_RELEASE_REPO)) -and (-not [string]::IsNullOrWhiteSpace($env:PUBLIC_RELEASE_TOKEN))
+          $targetRepo = if ($usePublicRepo) { $env:PUBLIC_RELEASE_REPO.Trim() } else { $env:SOURCE_REPO }
+          $releaseToken = if ($usePublicRepo) { $env:PUBLIC_RELEASE_TOKEN.Trim() } else { $env:GH_TOKEN }
+          if ($usePublicRepo) {
+            Write-Host "Syncing public docs to $targetRepo..."
+            $basicAuth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$releaseToken"))
+            $authHeader = "AUTHORIZATION: basic $basicAuth"
+            $syncDir = Join-Path $env:RUNNER_TEMP "avaflow-public-sync"
+            if (Test-Path $syncDir) { Remove-Item -Recurse -Force $syncDir }
+            $ErrorActionPreference = "Continue"
+            git -c "http.https://github.com/.extraheader=$authHeader" clone --depth 1 "https://github.com/$targetRepo.git" $syncDir
+            $cloneExit = $LASTEXITCODE
+            $ErrorActionPreference = "Stop"
+            if ($cloneExit -ne 0) { throw "Failed to clone $targetRepo" }
+            if (Test-Path "README.md") {
+              $readme = Get-Content -Raw -Encoding UTF8 "README.md"
+              if (-not [string]::IsNullOrWhiteSpace($env:SOURCE_REPO) -and $env:SOURCE_REPO -ne $targetRepo) {
+                $readme = $readme -replace [regex]::Escape($env:SOURCE_REPO), $targetRepo
+              }
+              Set-Content -Path (Join-Path $syncDir "README.md") -Value $readme -Encoding UTF8 -NoNewline
+            }
+            if (Test-Path "LICENSE") { Copy-Item -Force "LICENSE" (Join-Path $syncDir "LICENSE") }
+            if (Test-Path "docs/media") {
+              $dstMedia = Join-Path $syncDir "docs/media"
+              if (Test-Path $dstMedia) { Remove-Item -Recurse -Force $dstMedia }
+              New-Item -ItemType Directory -Force -Path $dstMedia | Out-Null
+              Copy-Item -Recurse -Force "docs/media/*" $dstMedia
+            }
+            Push-Location $syncDir
+            git config user.name "avaflow-release-bot"
+            git config user.email "ali.1600.ashrafi@gmail.com"
+            git add README.md LICENSE docs/media 2>$null
+            if (git status --porcelain) {
+              git commit -m "chore: sync docs and media for $tag"
+              git -c "http.https://github.com/.extraheader=$authHeader" push
+            }
+            Pop-Location
+          }
+          $env:GH_TOKEN = $releaseToken
           $notes = @(
             "## Ava Flow $tag — آوا فلو",
             "",
@@ -3826,14 +3868,14 @@ jobs:
             "- Support: ali.1600.ashrafi@gmail.com"
           ) -join "\`n"
           $ErrorActionPreference = "Continue"
-          gh release view $tag *> $null
+          gh release view $tag --repo $targetRepo *> $null
           $exists = ($LASTEXITCODE -eq 0)
           $ErrorActionPreference = "Stop"
           if ($exists) {
-            gh release upload $tag @assets --clobber
-            gh release edit $tag --title "Ava Flow $tag" --notes $notes --latest
+            gh release upload $tag @assets --repo $targetRepo --clobber
+            gh release edit $tag --repo $targetRepo --title "Ava Flow $tag" --notes $notes --latest
           } else {
-            gh release create $tag @assets --title "Ava Flow $tag" --notes $notes --latest
+            gh release create $tag @assets --repo $targetRepo --title "Ava Flow $tag" --notes $notes --latest
           }
 
       - name: Upload Windows installer (.exe only)

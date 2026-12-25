@@ -1,0 +1,1656 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-mode="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>آوا فلو — Ava Flow | داینامیک آیلند هوشمند تبدیل صوت به متن</title>
+  <meta name="description" content="آوا فلو (Ava Flow): داینامیک آیلند زنده با ۱۸ تم فصلی و مناسبتی، ردیابی نرم چشم، تبدیل صوت به متن و تایپ مستقیم در ویندوز." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-page: #0B0D12;
+      --surface: rgba(15, 18, 25, 0.72);
+      --surface-strong: rgba(20, 24, 34, 0.9);
+      --border: rgba(255, 255, 255, 0.1);
+      --border-soft: rgba(255, 255, 255, 0.06);
+      --text: #F4F7FB;
+      --text-muted: #9BA4B5;
+      --accent: #F4F7FB;
+      --accent-2: #94A3B8;
+      --shadow-island: 0 28px 65px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.06) inset;
+      --btn-bg: rgba(255, 255, 255, 0.07);
+      --btn-hover: rgba(255, 255, 255, 0.13);
+      --primary-bg: #F4F7FB;
+      --primary-fg: #090B10;
+    }
+
+    [data-mode="light"] {
+      --bg-page: #EDF0F5;
+      --surface: rgba(255, 255, 255, 0.76);
+      --surface-strong: rgba(255, 255, 255, 0.94);
+      --border: rgba(15, 23, 42, 0.11);
+      --border-soft: rgba(15, 23, 42, 0.06);
+      --text: #0F172A;
+      --text-muted: #475569;
+      --shadow-island: 0 24px 55px rgba(15, 23, 42, 0.24), 0 2px 10px rgba(15, 23, 42, 0.12);
+      --btn-bg: rgba(15, 23, 42, 0.055);
+      --btn-hover: rgba(15, 23, 42, 0.1);
+      --primary-bg: #0F172A;
+      --primary-fg: #F8FAFC;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { min-height: 100%; }
+
+    body {
+      font-family: "Vazirmatn", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      background: var(--bg-page);
+      color: var(--text);
+      line-height: 1.6;
+      overflow-x: hidden;
+      transition: background 0.5s ease, color 0.3s ease;
+    }
+
+    [dir="ltr"] body {
+      font-family: "Plus Jakarta Sans", "Vazirmatn", system-ui, -apple-system, sans-serif;
+    }
+
+    #ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      transition: background 0.6s ease;
+    }
+
+    #particle-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .app-shell {
+      position: relative;
+      z-index: 2;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px 64px;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 0;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: rgba(8, 11, 18, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.22);
+      flex-shrink: 0;
+    }
+
+    .brand-icon img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .brand-name {
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .icon-btn, .cta-btn, .ghost-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 13px;
+      border-radius: 11px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      text-decoration: none;
+      transition: transform 0.16s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .icon-btn:hover, .ghost-btn:hover {
+      background: var(--btn-hover);
+      transform: translateY(-1px);
+    }
+
+    .cta-btn {
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      border-color: transparent;
+      font-weight: 700;
+      padding: 9px 16px;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.22);
+    }
+
+    .cta-btn:hover {
+      transform: translateY(-1px);
+      opacity: 0.94;
+    }
+
+    /* Hero Stage */
+    .hero {
+      padding: 36px 0 28px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .island-stage {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 150px;
+      width: 100%;
+      margin-bottom: 18px;
+    }
+
+    .island-halo {
+      position: absolute;
+      width: 340px;
+      height: 110px;
+      border-radius: 999px;
+      filter: blur(42px);
+      opacity: 0.38;
+      pointer-events: none;
+      transition: background 0.5s ease, opacity 0.4s ease;
+    }
+
+    .dynamic-island {
+      position: relative;
+      width: min(312px, 88vw);
+      height: 88px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 24px;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      border: 1.5px solid rgba(255,255,255,0.16);
+      box-shadow: var(--shadow-island);
+      transition:
+        background 0.45s ease,
+        border-color 0.45s ease,
+        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.4s ease;
+      overflow: visible;
+    }
+
+    .dynamic-island:hover {
+      transform: translateY(-2px) scale(1.025);
+    }
+
+    .dynamic-island.boop {
+      transform: scale(0.94, 1.07);
+    }
+
+    .dynamic-island.listening-mode {
+      width: min(344px, 92vw);
+    }
+
+    .island-top-sheen {
+      position: absolute;
+      inset: 1px 18px auto 18px;
+      height: 46%;
+      border-radius: 999px 999px 40% 40%;
+      pointer-events: none;
+      transition: background 0.45s ease;
+    }
+
+    .island-ornament {
+      position: absolute;
+      inset: -12px -10px auto -10px;
+      height: 36px;
+      pointer-events: none;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 18px;
+      filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4));
+      transition: opacity 0.35s ease;
+    }
+
+    .island-dot-canvas {
+      position: relative;
+      z-index: 2;
+      width: 218px;
+      height: 66px;
+      display: block;
+    }
+
+    .island-status-tag {
+      margin-top: 14px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      min-height: 22px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+      transition: background 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .hero h1 {
+      font-size: clamp(28px, 5vw, 48px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
+      max-width: 760px;
+      margin-top: 4px;
+    }
+
+    .hero p.lead {
+      font-size: clamp(14.5px, 2vw, 17px);
+      color: var(--text-muted);
+      max-width: 640px;
+      margin-top: 14px;
+    }
+
+    .hero-cta-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 22px;
+    }
+
+    .hero-cta-row .cta-btn {
+      padding: 12px 22px;
+      font-size: 14.5px;
+      border-radius: 13px;
+    }
+
+    .hero-cta-row .ghost-btn {
+      padding: 11px 18px;
+      font-size: 14px;
+      border-radius: 13px;
+    }
+
+    /* Interactive Studio Card */
+    .panel {
+      margin-top: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 24px;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 20px 50px rgba(0,0,0,0.16);
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+
+    .panel-title {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .panel-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .tab-btn:hover { color: var(--text); background: var(--btn-bg); }
+    .tab-btn.active {
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      border-color: transparent;
+    }
+
+    /* Themes Grid */
+    .themes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 10px;
+    }
+
+    .theme-card {
+      appearance: none;
+      text-align: start;
+      font-family: inherit;
+      color: var(--text);
+      background: var(--btn-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: transform 0.16s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .theme-card:hover {
+      transform: translateY(-2px);
+      background: var(--btn-hover);
+      border-color: var(--border);
+    }
+
+    .theme-card.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+      background: var(--surface-strong);
+    }
+
+    .swatch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .swatch-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .swatch-dot {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.22);
+    }
+
+    .theme-cat-tag {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .theme-name {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+
+    .theme-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.35;
+    }
+
+    /* Controls Strip */
+    .controls-split {
+      margin-top: 22px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border-soft);
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 18px;
+    }
+
+    .ctrl-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 9px;
+      display: block;
+    }
+
+    .led-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .led-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      padding: 3px;
+      background: var(--btn-bg);
+      transition: transform 0.14s ease, border-color 0.2s ease;
+    }
+
+    .led-btn:hover { transform: scale(1.1); }
+    .led-btn.active { border-color: var(--text); }
+    .led-btn span {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 5px;
+    }
+
+    .seg-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .seg-btn:hover { background: var(--btn-hover); }
+    .seg-btn.active {
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      border-color: transparent;
+    }
+
+    /* Moods */
+    .moods-wrap {
+      margin-top: 22px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border-soft);
+    }
+
+    .moods-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .mood-btn {
+      appearance: none;
+      border: 1px solid var(--border-soft);
+      background: var(--btn-bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .mood-btn:hover {
+      background: var(--btn-hover);
+      border-color: var(--border);
+      transform: translateY(-1px);
+    }
+
+    .mood-btn.active {
+      background: var(--primary-bg);
+      color: var(--primary-fg);
+      border-color: transparent;
+    }
+
+    /* Features */
+    .features-grid {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+    }
+
+    .feat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .feat-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--btn-bg);
+      border: 1px solid var(--border-soft);
+      display: grid;
+      place-items: center;
+      margin-bottom: 12px;
+      font-size: 18px;
+    }
+
+    .feat-card h3 {
+      font-size: 15px;
+      font-weight: 800;
+      margin-bottom: 6px;
+    }
+
+    .feat-card p {
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+
+    /* Embed Strip */
+    .embed-strip {
+      margin-top: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .embed-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--btn-bg);
+      border: 1px solid var(--border-soft);
+      padding: 8px 12px;
+      border-radius: 9px;
+      direction: ltr;
+      text-align: left;
+      overflow-x: auto;
+      max-width: 100%;
+      white-space: nowrap;
+    }
+
+    footer {
+      margin-top: 38px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    footer a {
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 600;
+      border-bottom: 1px dotted var(--border);
+    }
+
+    footer a:hover { border-bottom-color: var(--text); }
+
+    @media (max-width: 640px) {
+      header { flex-wrap: wrap; }
+      .panel { padding: 16px; border-radius: 18px; }
+      .themes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hero { padding-top: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="ambient-bg"></div>
+  <canvas id="particle-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <header>
+      <a class="brand" href="#top">
+        <div class="brand-icon" id="brand-icon">
+          <img src="./icon.png" alt="Ava Flow" onerror="this.remove(); document.getElementById('brand-fallback').style.display='block';" />
+          <svg id="brand-fallback" style="display:none;width:24px;height:24px" viewBox="0 0 32 32" fill="none">
+            <rect x="3" y="9" width="26" height="14" rx="7" fill="#0B0E14" stroke="#7DD3FC" stroke-width="1.6"/>
+            <circle cx="11.5" cy="15.5" r="2.1" fill="#F4F7FB"/>
+            <circle cx="20.5" cy="15.5" r="2.1" fill="#F4F7FB"/>
+            <path d="M13 19.2C14.2 20.5 17.8 20.5 19 19.2" stroke="#F4F7FB" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name" data-i18n="brandName">آوا فلو</div>
+          <div class="brand-sub" data-i18n="brandSub">Ava Flow · v2.2.0</div>
+        </div>
+      </a>
+
+      <div class="nav-actions">
+        <button class="icon-btn" id="lang-toggle" type="button" title="Language">EN</button>
+        <button class="icon-btn" id="mode-toggle" type="button" title="Theme mode">☀️</button>
+        <a class="cta-btn" id="nav-download" href="https://github.com/fkpoub-byute/avaflow/releases/latest" target="_blank" rel="noopener noreferrer">
+          <span data-i18n="downloadShort">دانلود ویندوز</span>
+        </a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="island-stage">
+          <div class="island-halo" id="island-halo"></div>
+          <div class="dynamic-island" id="dynamic-island" role="button" tabindex="0" aria-label="Ava Flow Interactive Dynamic Island">
+            <div class="island-top-sheen" id="island-sheen"></div>
+            <div class="island-ornament" id="island-ornament" aria-hidden="true"></div>
+            <canvas class="island-dot-canvas" id="face-canvas" width="218" height="66"></canvas>
+          </div>
+          <div class="island-status-tag">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text"></span>
+          </div>
+        </div>
+
+        <h1 data-i18n="heroTitle">دستیار صوتی زنده روی لبه بالای نمایشگر</h1>
+        <p class="lead" data-i18n="heroLead">
+          با زدن Ctrl + Space صحبت کنید تا متن فارسی یا انگلیسی مستقیماً داخل کروم، ورد، نوت‌پد و ترمینال تایپ شود؛ با چهره رباتی ماتریسی، ۱۸ تم فصلی و مناسبتی و مصرف ناچیز منابع.
+        </p>
+
+        <div class="hero-cta-row">
+          <a class="cta-btn" id="hero-download" href="https://github.com/fkpoub-byute/avaflow/releases/latest" target="_blank" rel="noopener noreferrer">
+            <span data-i18n="downloadBtn">دانلود نسخه ویندوز (AvaFlow-Setup.exe)</span>
+          </a>
+          <button class="ghost-btn" id="btn-listen-demo" type="button" data-i18n="tryListen">تست حالت شنیدن</button>
+          <button class="ghost-btn" id="btn-boop" type="button" data-i18n="randomMood">واکنش تصادفی</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Dynamic Island Customizer">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title" data-i18n="studioTitle">استودیوی زنده داینامیک آیلند و تم‌ها</div>
+            <div class="panel-sub" data-i18n="studioSub">موس یا انگشت را روی صفحه حرکت دهید تا چشم‌ها دنبال کنند؛ روی آیلند کلیک کنید تا واکنش نشان دهد.</div>
+          </div>
+          <div class="tabs" id="cat-tabs">
+            <button class="tab-btn active" data-cat="all" type="button" data-i18n="catAll">همه (۱۸)</button>
+            <button class="tab-btn" data-cat="event" type="button" data-i18n="catEvent">مناسبتی (۵)</button>
+            <button class="tab-btn" data-cat="seasonal" type="button" data-i18n="catSeasonal">فصلی (۴)</button>
+            <button class="tab-btn" data-cat="minimal" type="button" data-i18n="catMinimal">مینیمال (۹)</button>
+          </div>
+        </div>
+
+        <div class="themes-grid" id="themes-grid"></div>
+
+        <div class="controls-split">
+          <div>
+            <span class="ctrl-label" data-i18n="ledLabel">رنگ LED ماتریسی</span>
+            <div class="led-row" id="led-row"></div>
+          </div>
+          <div>
+            <span class="ctrl-label" data-i18n="shapeLabel">شکل نقطه‌ها</span>
+            <div class="seg-row" id="shape-row">
+              <button class="seg-btn" data-shape="circle" type="button" data-i18n="shapeCircle">دایره</button>
+              <button class="seg-btn" data-shape="squircle" type="button" data-i18n="shapeSquircle">مربع گرد</button>
+              <button class="seg-btn" data-shape="diamond" type="button" data-i18n="shapeDiamond">لوزی</button>
+            </div>
+          </div>
+          <div>
+            <span class="ctrl-label" data-i18n="fxLabel">تنظیمات چهره</span>
+            <div class="seg-row">
+              <button class="seg-btn active" id="toggle-gaze" type="button" data-i18n="gazeOn">دنبال کردن چشم</button>
+              <button class="seg-btn active" id="toggle-blush" type="button" data-i18n="blushOn">گونه‌های سرخ</button>
+              <button class="seg-btn active" id="toggle-particles" type="button" data-i18n="fxOn">ذرات تم</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="moods-wrap">
+          <span class="ctrl-label" data-i18n="moodsLabel">حالت‌ها و احساسات زنده (۲۲ حالت)</span>
+          <div class="moods-grid" id="moods-grid"></div>
+        </div>
+      </section>
+
+      <section class="features-grid" aria-label="Key Features">
+        <article class="feat-card">
+          <div class="feat-icon">⌨️</div>
+          <h3 data-i18n="f1Title">تایپ مستقیم در همه برنامه‌ها</h3>
+          <p data-i18n="f1Desc">تزریق هوشمند متن از طریق موتور بومی ویندوز در نوار آدرس کروم، Word، Notepad، تلگرام و Terminal با بازیابی خودکار کلیپ‌بورد.</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon">🎙️</div>
+          <h3 data-i18n="f2Title">تبدیل صوت آفلاین و ابری</h3>
+          <p data-i18n="f2Desc">پشتیبانی از مدل‌های محلی Whisper بدون نیاز به اینترنت، به‌همراه پشتیبانی از Groq، OpenRouter و سرویس‌های دلخواه با رمزگذاری DPAPI.</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon">🎨</div>
+          <h3 data-i18n="f3Title">۱۸ تم فصلی و مناسبتی زنده</h3>
+          <p data-i18n="f3Desc">از نوروز، شب یلدا، چهارشنبه‌سوری و رمضان تا برف، باران بهاری، پاییز برگ‌ریز، شفق قطبی و تم‌های مینیمال روزانه.</p>
+        </article>
+        <article class="feat-card">
+          <div class="feat-icon">⚡</div>
+          <h3 data-i18n="f4Title">فوق‌العاده سبک و همیشه آماده</h3>
+          <p data-i18n="f4Desc">پنجره بومی جمع‌وجور با پشتیبانی کامل از کلیک و لمس، ردیابی تمام‌صفحه چشم و مصرف نزدیک به صفر وقتی در حالت آماده است.</p>
+        </article>
+      </section>
+
+      <div class="embed-strip">
+        <div>
+          <strong style="font-size:13.5px" data-i18n="embedTitle">قرار دادن در وب‌سایت شخصی</strong>
+          <div style="font-size:12px;color:var(--text-muted)" data-i18n="embedSub">این فایل HTML مستقل است؛ مستقیماً روی هاست بگذارید یا با iframe در صفحه پروژه نمایش دهید.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%">
+          <code class="embed-code" id="embed-snippet">&lt;iframe src="./showcase.html" width="100%" height="920" style="border:0;border-radius:18px" loading="lazy"&gt;&lt;/iframe&gt;</code>
+          <button class="ghost-btn" id="copy-embed" type="button" data-i18n="copyBtn">کپی کد</button>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div>
+        <span data-i18n="footerCopy">© ۱۴۰۵ آوا فلو (Ava Flow) — تمامی حقوق محفوظ است.</span>
+        &nbsp;·&nbsp;
+        <a id="footer-repo" href="https://github.com/fkpoub-byute/avaflow/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footerRelease">صفحه دانلود</a>
+      </div>
+      <div>
+        <span data-i18n="footerSupport">پشتیبانی:</span>
+        <a href="mailto:ali.1600.ashrafi@gmail.com">ali.1600.ashrafi@gmail.com</a>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // =========================================================================
+    // تنظیمات سریع برای سایت شخصی:
+    // وقتی مخزن عمومی انتشار را ساختید، فقط نام آن را اینجا تغییر دهید:
+    // مثال: const RELEASE_REPO = "fkpoub-byute/avaflow-releases";
+    // =========================================================================
+    const RELEASE_REPO = "fkpoub-byute/avaflow";
+    const RELEASE_URL = "https://github.com/" + RELEASE_REPO + "/releases/latest";
+
+    const I18N = {
+      fa: {
+        brandName: "آوا فلو",
+        brandSub: "Ava Flow · v2.2.0",
+        downloadShort: "دانلود ویندوز",
+        heroTitle: "دستیار صوتی زنده روی لبه بالای نمایشگر",
+        heroLead: "با زدن Ctrl + Space صحبت کنید تا متن فارسی یا انگلیسی مستقیماً داخل کروم، ورد، نوت‌پد و ترمینال تایپ شود؛ با چهره رباتی ماتریسی، ۱۸ تم فصلی و مناسبتی و مصرف ناچیز منابع.",
+        downloadBtn: "دانلود نسخه ویندوز (AvaFlow-Setup.exe)",
+        tryListen: "تست حالت شنیدن",
+        randomMood: "واکنش تصادفی",
+        studioTitle: "استودیوی زنده داینامیک آیلند و تم‌ها",
+        studioSub: "موس یا انگشت را روی صفحه حرکت دهید تا چشم‌ها دنبال کنند؛ روی آیلند کلیک کنید تا واکنش نشان دهد.",
+        catAll: "همه (۱۸)",
+        catEvent: "مناسبتی (۵)",
+        catSeasonal: "فصلی (۴)",
+        catMinimal: "مینیمال (۹)",
+        ledLabel: "رنگ LED ماتریسی",
+        shapeLabel: "شکل نقطه‌ها",
+        shapeCircle: "دایره",
+        shapeSquircle: "مربع گرد",
+        shapeDiamond: "لوزی",
+        fxLabel: "تنظیمات چهره",
+        gazeOn: "دنبال کردن چشم",
+        blushOn: "گونه‌های سرخ",
+        fxOn: "ذرات تم",
+        moodsLabel: "حالت‌ها و احساسات زنده (۲۲ حالت)",
+        f1Title: "تایپ مستقیم در همه برنامه‌ها",
+        f1Desc: "تزریق هوشمند متن از طریق موتور بومی ویندوز در نوار آدرس کروم، Word، Notepad، تلگرام و Terminal با بازیابی خودکار کلیپ‌بورد.",
+        f2Title: "تبدیل صوت آفلاین و ابری",
+        f2Desc: "پشتیبانی از مدل‌های محلی Whisper بدون نیاز به اینترنت، به‌همراه پشتیبانی از Groq، OpenRouter و سرویس‌های دلخواه با رمزگذاری DPAPI.",
+        f3Title: "۱۸ تم فصلی و مناسبتی زنده",
+        f3Desc: "از نوروز، شب یلدا، چهارشنبه‌سوری و رمضان تا برف، باران بهاری، پاییز برگ‌ریز، شفق قطبی و تم‌های مینیمال روزانه.",
+        f4Title: "فوق‌العاده سبک و همیشه آماده",
+        f4Desc: "پنجره بومی جمع‌وجور با پشتیبانی کامل از کلیک و لمس، ردیابی تمام‌صفحه چشم و مصرف نزدیک به صفر وقتی در حالت آماده است.",
+        embedTitle: "قرار دادن در وب‌سایت شخصی",
+        embedSub: "این فایل HTML مستقل است؛ مستقیماً روی هاست بگذارید یا با iframe در صفحه پروژه نمایش دهید.",
+        copyBtn: "کپی کد",
+        copiedBtn: "کپی شد ✓",
+        footerCopy: "© آوا فلو (Ava Flow) — تمامی حقوق محفوظ است.",
+        footerRelease: "صفحه دانلود",
+        footerSupport: "پشتیبانی:",
+        catNames: { event: "مناسبتی", seasonal: "فصلی", minimal: "مینیمال" },
+        statusFmt: (theme, mood) => `تم فعال: ${theme} · حالت: ${mood}`,
+        langSwitch: "EN",
+        stopListen: "توقف تست شنیدن",
+      },
+      en: {
+        brandName: "Ava Flow",
+        brandSub: "آوا فلو · v2.2.0",
+        downloadShort: "Download EXE",
+        heroTitle: "A Living Dynamic Island for Voice-to-Text",
+        heroLead: "Press Ctrl + Space and speak — Persian or English text injects straight into Chrome, Word, Notepad, and Terminal, paired with an expressive dot-matrix face and 18 seasonal themes.",
+        downloadBtn: "Download for Windows (AvaFlow-Setup.exe)",
+        tryListen: "Test Listening Mode",
+        randomMood: "Random Reaction",
+        studioTitle: "Live Dynamic Island & Theme Studio",
+        studioSub: "Move your cursor or finger to watch the eyes follow. Click the island capsule for a playful reaction.",
+        catAll: "All (18)",
+        catEvent: "Events (5)",
+        catSeasonal: "Seasonal (4)",
+        catMinimal: "Minimal (9)",
+        ledLabel: "LED Matrix Color",
+        shapeLabel: "Dot Shape",
+        shapeCircle: "Circle",
+        shapeSquircle: "Squircle",
+        shapeDiamond: "Diamond",
+        fxLabel: "Face Options",
+        gazeOn: "Eye Tracking",
+        blushOn: "Blush Cheeks",
+        fxOn: "Theme Particles",
+        moodsLabel: "Live Moods & States (22)",
+        f1Title: "Direct Win32 Text Injection",
+        f1Desc: "Injects dictated text directly into Chrome's URL bar, Word, Notepad, Telegram, and Windows Terminal with automatic clipboard restore.",
+        f2Title: "Offline Whisper & Cloud APIs",
+        f2Desc: "Run local Whisper models offline or connect Groq, OpenRouter, and custom endpoints with Windows DPAPI key encryption.",
+        f3Title: "18 Live Seasonal Themes",
+        f3Desc: "From Nowruz, Yalda, Chaharshanbe, and Ramadan to Snow, Spring Rain, Autumn Leaves, Aurora, and sleek minimal presets.",
+        f4Title: "Ultra-Light & Always Ready",
+        f4Desc: "Tight clickable and touchable native window, smooth full-screen gaze tracking, and near-zero CPU use when idle.",
+        embedTitle: "Embed on Your Personal Website",
+        embedSub: "This is a standalone HTML file — upload it directly or embed it with an iframe on your project page.",
+        copyBtn: "Copy Code",
+        copiedBtn: "Copied ✓",
+        footerCopy: "© Ava Flow — All Rights Reserved.",
+        footerRelease: "Download Page",
+        footerSupport: "Support:",
+        catNames: { event: "Event", seasonal: "Seasonal", minimal: "Minimal" },
+        statusFmt: (theme, mood) => `Active theme: ${theme} · Mood: ${mood}`,
+        langSwitch: "FA",
+        stopListen: "Stop Listening Test",
+      }
+    };
+
+    const LED_PALETTES = {
+      ice:       { primary: "#F4F7FB", dim: "rgba(255,255,255,0.06)" },
+      amber:     { primary: "#FBBF24", dim: "rgba(251,191,36,0.065)" },
+      emerald:   { primary: "#34D399", dim: "rgba(52,211,153,0.06)" },
+      nordic:    { primary: "#7DD3FC", dim: "rgba(125,211,252,0.065)" },
+      rose:      { primary: "#FB7185", dim: "rgba(251,113,133,0.06)" },
+      lavender:  { primary: "#C4B5FD", dim: "rgba(196,181,253,0.065)" },
+      crimson:   { primary: "#F43F5E", dim: "rgba(244,63,94,0.07)" },
+      turquoise: { primary: "#2DD4BF", dim: "rgba(45,212,191,0.065)" },
+    };
+
+    const THEMES = [
+      // Minimal (9)
+      { id:"obsidian", cat:"minimal", fa:"ابسیدین کلاسیک", en:"Obsidian Classic", faSub:"مشکی عمیق، سریع و مینیمال", enSub:"Deep black, fast & minimal", bg:"#06070A", border:"rgba(255,255,255,0.14)", glow:"rgba(148,163,184,0.14)", dark:"radial-gradient(ellipse 80% 42% at 50% 0%, rgba(148,163,184,0.14), transparent 72%), #0B0D12", light:"radial-gradient(ellipse 80% 42% at 50% 0%, rgba(15,23,42,0.06), transparent 70%), #EDF0F5", led:"ice", shape:"circle", accent:"#F4F7FB", blush:"#FB7185", fx:"none", fxCol:["#ffffff"], swatch:["#06070A","#F4F7FB","#64748B"], orn:"" },
+      { id:"graphite", cat:"minimal", fa:"گرافیت مات", en:"Matte Graphite", faSub:"خاکستری گرم و کم‌کنتراست", enSub:"Warm low-contrast gray", bg:"#121316", border:"rgba(212,212,216,0.18)", glow:"rgba(212,212,216,0.09)", dark:"radial-gradient(ellipse 80% 42% at 50% 0%, rgba(212,212,216,0.09), transparent 72%), #111214", light:"radial-gradient(ellipse 80% 42% at 50% 0%, rgba(63,63,70,0.06), transparent 70%), #F4F4F5", led:"ice", shape:"squircle", accent:"#E4E4E7", blush:"#FDA4AF", fx:"none", fxCol:["#e4e4e7"], swatch:["#18181B","#A1A1AA","#E4E4E7"], orn:"" },
+      { id:"slate", cat:"minimal", fa:"اسلیت حرفه‌ای", en:"Slate Pro", faSub:"آبی‌خاکستری آرام و مدرن", enSub:"Calm modern blue-gray", bg:"#0A0F18", border:"rgba(148,163,184,0.24)", glow:"rgba(100,116,139,0.16)", dark:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(100,116,139,0.18), transparent 72%), #0B1120", light:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(71,85,105,0.09), transparent 70%), #F1F5F9", led:"nordic", shape:"circle", accent:"#CBD5E1", blush:"#93C5FD", fx:"none", fxCol:["#cbd5e1"], swatch:["#0F172A","#64748B","#CBD5E1"], orn:"" },
+      { id:"midnight", cat:"minimal", fa:"سرمه‌ای شب", en:"Midnight Navy", faSub:"تاریک ملایم مناسب شب‌کاری", enSub:"Soft indigo for late nights", bg:"#060814", border:"rgba(129,140,248,0.24)", glow:"rgba(99,102,241,0.14)", dark:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(99,102,241,0.16), transparent 72%), #050712", light:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(79,70,229,0.08), transparent 70%), #EEF2FF", led:"lavender", shape:"circle", accent:"#A5B4FC", blush:"#C4B5FD", fx:"none", fxCol:["#a5b4fc"], swatch:["#060814","#4F46E5","#A5B4FC"], orn:"" },
+      { id:"pureSilver", cat:"minimal", fa:"نقره‌ای روشن", en:"Pure Silver", faSub:"ترکیب سرد و تمیز برای روز", enSub:"Crisp cool daytime look", bg:"#0E1014", border:"rgba(255,255,255,0.25)", glow:"rgba(226,232,240,0.16)", dark:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(226,232,240,0.13), transparent 72%), #111318", light:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(15,23,42,0.04), transparent 70%), #FAFAFA", led:"ice", shape:"circle", accent:"#FFFFFF", blush:"#FDA4AF", fx:"none", fxCol:["#ffffff"], swatch:["#F8FAFC","#94A3B8","#0F172A"], orn:"" },
+      { id:"ocean", cat:"minimal", fa:"شب‌تاب اقیانوسی", en:"Ocean Glow", faSub:"آرامش عمیق آبی و حباب نورانی", enSub:"Deep cyan & glowing bubbles", bg:"#040B11", border:"rgba(56,189,248,0.32)", glow:"rgba(34,211,238,0.22)", dark:"radial-gradient(ellipse 78% 48% at 50% 0%, rgba(14,165,233,0.2), transparent 70%), radial-gradient(ellipse 65% 42% at 20% 100%, rgba(45,212,191,0.14), transparent 65%), #03090E", light:"radial-gradient(ellipse 80% 46% at 50% 0%, rgba(6,182,212,0.15), transparent 72%), linear-gradient(180deg, #ECFEFF 0%, #E0F2FE 100%)", led:"turquoise", shape:"circle", accent:"#22D3EE", blush:"#67E8F9", fx:"bubbles", fxCol:["#67E8F9","#38BDF8","#2DD4BF","#BAE6FD"], swatch:["#082F49","#0284C7","#22D3EE"], orn:"🫧" },
+      { id:"sunset", cat:"minimal", fa:"غروب طلایی", en:"Golden Sunset", faSub:"گرمای مس، کهربا و آرامش عصر", enSub:"Warm copper & amber glow", bg:"#120A07", border:"rgba(251,146,60,0.32)", glow:"rgba(251,146,60,0.2)", dark:"radial-gradient(ellipse 85% 48% at 50% 0%, rgba(249,115,22,0.19), transparent 72%), #110A07", light:"radial-gradient(ellipse 85% 48% at 50% 0%, rgba(251,146,60,0.18), transparent 72%), linear-gradient(180deg, #FFF7ED 0%, #FEF3C7 100%)", led:"amber", shape:"squircle", accent:"#FB923C", blush:"#FB923C", fx:"motes", fxCol:["#FDE68A","#FDBA74","#FB923C"], swatch:["#1C0F0A","#F97316","#FDE047"], orn:"" },
+      { id:"aurora", cat:"minimal", fa:"شفق قطبی", en:"Northern Aurora", faSub:"سبز شمالی، بنفش شب و درخشش نرم", enSub:"Emerald & violet polar ribbons", bg:"#060B11", border:"rgba(52,211,153,0.32)", glow:"rgba(139,92,246,0.22)", dark:"radial-gradient(ellipse 80% 45% at 30% 0%, rgba(16,185,129,0.2), transparent 66%), radial-gradient(ellipse 80% 45% at 75% 0%, rgba(139,92,246,0.19), transparent 66%), #050911", light:"radial-gradient(ellipse 80% 45% at 50% 0%, rgba(16,185,129,0.16), transparent 70%), linear-gradient(180deg, #ECFDF5 0%, #F5F3FF 100%)", led:"emerald", shape:"circle", accent:"#34D399", blush:"#C4B5FD", fx:"aurora", fxCol:["#6EE7B7","#A78BFA","#7DD3FC"], swatch:["#052E16","#34D399","#A78BFA"], orn:"" },
+      { id:"retro", cat:"minimal", fa:"رترو ترمینال", en:"Retro Terminal", faSub:"حس مانیتور نقطه‌ای کلاسیک", enSub:"Classic phosphor CRT feel", bg:"#050A06", border:"rgba(74,222,128,0.32)", glow:"rgba(74,222,128,0.16)", dark:"radial-gradient(ellipse 80% 45% at 50% 0%, rgba(34,197,94,0.14), transparent 70%), #050906", light:"radial-gradient(ellipse 80% 45% at 50% 0%, rgba(34,197,94,0.11), transparent 70%), #F0FDF4", led:"emerald", shape:"squircle", accent:"#4ADE80", blush:"#4ADE80", fx:"scan", fxCol:["#4ADE80","#86EFAC"], swatch:["#050A06","#22C55E","#86EFAC"], orn:"" },
+      // Seasonal (4)
+      { id:"springRain", cat:"seasonal", fa:"بهار و باران بهاری", en:"Spring Rain", faSub:"قطره‌های باران و هوای تازه بهار", enSub:"Gentle rain & fresh breeze", bg:"#060D14", border:"rgba(125,211,252,0.32)", glow:"rgba(56,189,248,0.22)", dark:"radial-gradient(ellipse 80% 46% at 50% 0%, rgba(56,189,248,0.18), transparent 70%), radial-gradient(ellipse 70% 40% at 80% 100%, rgba(45,212,191,0.12), transparent 65%), #070E16", light:"radial-gradient(ellipse 80% 46% at 50% 0%, rgba(14,165,233,0.15), transparent 72%), linear-gradient(180deg, #E0F2FE 0%, #F0FDFA 100%)", led:"nordic", shape:"circle", accent:"#38BDF8", blush:"#7DD3FC", fx:"rain", fxCol:["#BAE6FD","#7DD3FC","#A7F3D0"], swatch:["#0C4A6E","#38BDF8","#6EE7B7"], orn:"💧" },
+      { id:"summer", cat:"seasonal", fa:"تابستان و شب‌تاب", en:"Summer Fireflies", faSub:"کرم‌های شب‌تاب و نسیم گرم", enSub:"Warm meadow fireflies", bg:"#060F0D", border:"rgba(163,230,53,0.3)", glow:"rgba(250,204,21,0.18)", dark:"radial-gradient(ellipse 78% 46% at 30% 0%, rgba(16,185,129,0.18), transparent 68%), radial-gradient(ellipse 72% 40% at 75% 100%, rgba(163,230,53,0.12), transparent 65%), #050C0B", light:"radial-gradient(ellipse 80% 46% at 50% 0%, rgba(132,204,22,0.15), transparent 72%), linear-gradient(180deg, #F7FEE7 0%, #ECFDF5 100%)", led:"emerald", shape:"circle", accent:"#BEF264", blush:"#A3E635", fx:"fireflies", fxCol:["#FEF08A","#BEF264","#FDE047","#6EE7B7"], swatch:["#052E16","#84CC16","#FDE047"], orn:"✨" },
+      { id:"autumn", cat:"seasonal", fa:"پاییز برگ‌ریز", en:"Autumn Leaves", faSub:"برگ‌های افرا، کهربا و باد", enSub:"Maple leaves & amber dusk", bg:"#120A06", border:"rgba(234,88,12,0.38)", glow:"rgba(249,115,22,0.26)", dark:"radial-gradient(ellipse 80% 46% at 25% 0%, rgba(234,88,12,0.22), transparent 68%), radial-gradient(ellipse 70% 44% at 80% 100%, rgba(180,83,9,0.18), transparent 65%), #0F0805", light:"radial-gradient(ellipse 80% 46% at 50% 0%, rgba(249,115,22,0.16), transparent 72%), linear-gradient(180deg, #FFF7ED 0%, #FEE2E2 100%)", led:"amber", shape:"squircle", accent:"#F97316", blush:"#FB923C", fx:"leaves", fxCol:["#F97316","#D97706","#EA580C","#B91C1C","#FACC15"], swatch:["#431407","#EA580C","#F59E0B"], orn:"🍁" },
+      { id:"snow", cat:"seasonal", fa:"زمستان برفی", en:"Winter Snow", faSub:"دانه‌های برف و قندیل یخی", enSub:"Crystal snowfall & frost", bg:"#070B12", border:"rgba(186,230,253,0.34)", glow:"rgba(125,211,252,0.26)", dark:"radial-gradient(ellipse 85% 48% at 50% 0%, rgba(125,211,252,0.2), transparent 72%), linear-gradient(180deg, #09111E 0%, #070B12 100%)", light:"radial-gradient(ellipse 85% 48% at 50% 0%, rgba(14,165,233,0.16), transparent 72%), linear-gradient(180deg, #E0F2FE 0%, #F1F5F9 100%)", led:"nordic", shape:"circle", accent:"#7DD3FC", blush:"#93C5FD", fx:"snow", fxCol:["#FFFFFF","#E0F2FE","#BAE6FD"], swatch:["#071220","#7DD3FC","#E0F2FE"], orn:"❄️" },
+      // Event (5)
+      { id:"nowruz", cat:"event", fa:"نوروز باستانی", en:"Nowruz Blossom", faSub:"شکوفه بادام، سبزه و فیروزه", enSub:"Almond blossoms & turquoise", bg:"#061010", border:"rgba(45,212,191,0.38)", glow:"rgba(253,164,175,0.26)", dark:"radial-gradient(ellipse 75% 46% at 25% 0%, rgba(45,212,191,0.2), transparent 68%), radial-gradient(ellipse 75% 46% at 75% 0%, rgba(251,113,133,0.16), transparent 68%), #071211", light:"radial-gradient(ellipse 80% 48% at 50% 0%, rgba(20,184,166,0.16), transparent 72%), linear-gradient(180deg, #ECFEFF 0%, #FFF1F2 100%)", led:"turquoise", shape:"circle", accent:"#2DD4BF", blush:"#FDA4AF", fx:"blossom", fxCol:["#FECDD3","#FDA4AF","#FFF1F2","#86EFAC"], swatch:["#0D9488","#FDA4AF","#86EFAC"], orn:"🌸" },
+      { id:"yalda", cat:"event", fa:"شب یلدا", en:"Yalda Night", faSub:"انار یاقوتی، هندوانه و نور شمع", enSub:"Ruby pomegranate & candlelight", bg:"#12070C", border:"rgba(244,63,94,0.38)", glow:"rgba(244,63,94,0.26)", dark:"radial-gradient(ellipse 80% 48% at 50% 0%, rgba(225,29,72,0.24), transparent 70%), radial-gradient(ellipse 65% 40% at 85% 100%, rgba(16,185,129,0.16), transparent 65%), #10060B", light:"radial-gradient(ellipse 80% 48% at 50% 0%, rgba(244,63,94,0.16), transparent 72%), linear-gradient(180deg, #FFF1F2 0%, #ECFDF5 100%)", led:"crimson", shape:"diamond", accent:"#F43F5E", blush:"#FB7185", fx:"yalda", fxCol:["#E11D48","#FB7185","#FDE047","#10B981"], swatch:["#1F0712","#E11D48","#10B981"], orn:"🍉" },
+      { id:"christmas", cat:"event", fa:"کریسمس", en:"Christmas", faSub:"ریسه چراغانی، کاج و ستاره طلایی", enSub:"Pine, warm lights & snow", bg:"#06110D", border:"rgba(251,191,36,0.38)", glow:"rgba(239,68,68,0.22)", dark:"radial-gradient(ellipse 75% 44% at 28% 0%, rgba(220,38,38,0.18), transparent 65%), radial-gradient(ellipse 75% 44% at 72% 0%, rgba(16,185,129,0.2), transparent 65%), #07120E", light:"radial-gradient(ellipse 80% 45% at 50% 0%, rgba(22,163,74,0.14), transparent 70%), linear-gradient(180deg, #F0FDF4 0%, #FEF2F2 100%)", led:"amber", shape:"squircle", accent:"#FBBF24", blush:"#F87171", fx:"christmas", fxCol:["#FFFFFF","#FDE68A","#FCA5A5","#6EE7B7"], swatch:["#064E3B","#DC2626","#FBBF24"], orn:"🎄" },
+      { id:"chaharshanbe", cat:"event", fa:"چهارشنبه‌سوری", en:"Fire Festival", faSub:"شعله‌های طلایی، اخگر و شب آبی", enSub:"Golden embers & night sky", bg:"#120806", border:"rgba(251,146,60,0.4)", glow:"rgba(249,115,22,0.28)", dark:"radial-gradient(ellipse 75% 44% at 50% 100%, rgba(234,88,12,0.24), transparent 68%), radial-gradient(ellipse 80% 44% at 50% 0%, rgba(30,58,138,0.26), transparent 70%), #0A0812", light:"radial-gradient(ellipse 80% 44% at 50% 0%, rgba(249,115,22,0.17), transparent 72%), linear-gradient(180deg, #FFF7ED 0%, #FEF2F2 100%)", led:"amber", shape:"diamond", accent:"#F97316", blush:"#FB923C", fx:"embers", fxCol:["#FDE047","#FBBF24","#F97316","#EF4444"], swatch:["#1E1B4B","#EA580C","#FDE047"], orn:"🔥" },
+      { id:"ramadan", cat:"event", fa:"ماه رمضان (مهتاب)", en:"Ramadan Moonlight", faSub:"هلال طلایی، فانوس و آسمان لاجوردی", enSub:"Golden crescent & lanterns", bg:"#070914", border:"rgba(251,191,36,0.34)", glow:"rgba(251,191,36,0.2)", dark:"radial-gradient(ellipse 78% 44% at 50% 0%, rgba(251,191,36,0.16), transparent 68%), radial-gradient(ellipse 80% 48% at 50% 100%, rgba(55,48,163,0.22), transparent 70%), #070A16", light:"radial-gradient(ellipse 80% 46% at 50% 0%, rgba(245,158,11,0.15), transparent 72%), linear-gradient(180deg, #EEF2FF 0%, #FFFBEB 100%)", led:"amber", shape:"diamond", accent:"#FCD34D", blush:"#FBBF24", fx:"lanterns", fxCol:["#FDE68A","#FBBF24","#C7D2FE"], swatch:["#1E1B4B","#FBBF24","#818CF8"], orn:"🌙" },
+    ];
+
+    const MOODS = [
+      { id:"idle", fa:"آرام", en:"Idle" },
+      { id:"happy", fa:"خوشحال", en:"Happy" },
+      { id:"love", fa:"عاشقانه", en:"Love" },
+      { id:"laugh", fa:"خنده‌رو", en:"Laugh" },
+      { id:"listening", fa:"گوش دادن", en:"Listening" },
+      { id:"thinking", fa:"پردازش", en:"Thinking" },
+      { id:"excited", fa:"هیجان‌زده", en:"Excited" },
+      { id:"curious", fa:"کنجکاو", en:"Curious" },
+      { id:"wink", fa:"چشمک", en:"Wink" },
+      { id:"shy", fa:"خجالتی", en:"Shy" },
+      { id:"speaking", fa:"صحبت", en:"Speaking" },
+      { id:"surprised", fa:"متعجب", en:"Surprised" },
+      { id:"sleepy", fa:"خواب‌آلود", en:"Sleepy" },
+      { id:"proud", fa:"مغرور بامزه", en:"Proud" },
+      { id:"starry", fa:"ستاره‌ای", en:"Starry" },
+      { id:"pout", fa:"قهر بامزه", en:"Pout" },
+      { id:"silly", fa:"شیطون", en:"Silly" },
+      { id:"error", fa:"نگران", en:"Worried" },
+      { id:"music", fa:"موسیقی", en:"Music" },
+      { id:"offline", fa:"قطع اینترنت", en:"Offline" },
+      { id:"online", fa:"وصل اینترنت", en:"Online" },
+      { id:"vpn", fa:"اتصال VPN", en:"VPN" },
+    ];
+
+    // State
+    const state = {
+      lang: "fa",
+      mode: "dark",
+      cat: "all",
+      themeId: "obsidian",
+      led: "ice",
+      shape: "circle",
+      emotion: "idle",
+      followCursor: true,
+      blush: true,
+      particles: true,
+    };
+
+    // Wire configurable download URLs
+    ["nav-download", "hero-download", "footer-repo"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.href = RELEASE_URL;
+    });
+
+    function getTheme() {
+      return THEMES.find(t => t.id === state.themeId) || THEMES[0];
+    }
+
+    function applyVisuals() {
+      const theme = getTheme();
+      const t = I18N[state.lang];
+      document.documentElement.lang = state.lang;
+      document.documentElement.dir = state.lang === "fa" ? "rtl" : "ltr";
+      document.documentElement.dataset.mode = state.mode;
+      document.documentElement.style.setProperty("--accent", theme.accent);
+
+      const bgEl = document.getElementById("ambient-bg");
+      bgEl.style.background = state.mode === "dark" ? theme.dark : theme.light;
+
+      const island = document.getElementById("dynamic-island");
+      island.style.background = theme.bg;
+      island.style.borderColor = theme.border;
+      island.classList.toggle("listening-mode", state.emotion === "listening" || state.emotion === "music");
+
+      document.getElementById("island-sheen").style.background =
+        `linear-gradient(180deg, ${theme.glow} 0%, transparent 100%)`;
+      document.getElementById("island-halo").style.background = theme.accent;
+
+      const orn = document.getElementById("island-ornament");
+      orn.innerHTML = theme.orn ? `<span>${theme.orn}</span><span>${theme.orn}</span>` : "";
+
+      const statusDot = document.getElementById("status-dot");
+      const ledColor = (LED_PALETTES[state.led] || LED_PALETTES.ice).primary;
+      statusDot.style.background = ledColor;
+      statusDot.style.boxShadow = `0 0 10px ${ledColor}`;
+
+      const moodObj = MOODS.find(m => m.id === state.emotion) || MOODS[0];
+      const themeLabel = state.lang === "fa" ? theme.fa : theme.en;
+      const moodLabel = state.lang === "fa" ? moodObj.fa : moodObj.en;
+      document.getElementById("status-text").textContent = t.statusFmt(themeLabel, moodLabel);
+
+      // Text i18n
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const key = el.dataset.i18n;
+        if (t[key] && typeof t[key] === "string") el.textContent = t[key];
+      });
+      document.getElementById("lang-toggle").textContent = t.langSwitch;
+      document.getElementById("mode-toggle").textContent = state.mode === "dark" ? "☀️" : "🌙";
+      document.getElementById("btn-listen-demo").textContent = state.emotion === "listening" ? t.stopListen : t.tryListen;
+
+      // Active states
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.cat === state.cat));
+      document.querySelectorAll(".led-btn").forEach(b => b.classList.toggle("active", b.dataset.led === state.led));
+      document.querySelectorAll(".seg-btn[data-shape]").forEach(b => b.classList.toggle("active", b.dataset.shape === state.shape));
+      document.getElementById("toggle-gaze").classList.toggle("active", state.followCursor);
+      document.getElementById("toggle-blush").classList.toggle("active", state.blush);
+      document.getElementById("toggle-particles").classList.toggle("active", state.particles);
+      document.querySelectorAll(".mood-btn").forEach(b => b.classList.toggle("active", b.dataset.mood === state.emotion));
+      document.querySelectorAll(".theme-card").forEach(b => b.classList.toggle("active", b.dataset.theme === state.themeId));
+    }
+
+    function renderThemes() {
+      const grid = document.getElementById("themes-grid");
+      const t = I18N[state.lang];
+      const list = state.cat === "all" ? THEMES : THEMES.filter(th => th.cat === state.cat);
+      grid.innerHTML = list.map(th => `
+        <button class="theme-card ${th.id === state.themeId ? "active" : ""}" data-theme="${th.id}" type="button">
+          <div class="swatch-row">
+            <div class="swatch-bar">
+              ${th.swatch.map(c => `<span class="swatch-dot" style="background:${c}"></span>`).join("")}
+            </div>
+            <span class="theme-cat-tag">${t.catNames[th.cat]}</span>
+          </div>
+          <div class="theme-name">${state.lang === "fa" ? th.fa : th.en}</div>
+          <div class="theme-desc">${state.lang === "fa" ? th.faSub : th.enSub}</div>
+        </button>
+      `).join("");
+      grid.querySelectorAll(".theme-card").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const th = THEMES.find(x => x.id === btn.dataset.theme);
+          if (!th) return;
+          state.themeId = th.id;
+          state.led = th.led;
+          state.shape = th.shape;
+          resetParticles();
+          applyVisuals();
+        });
+      });
+    }
+
+    function renderControls() {
+      const ledRow = document.getElementById("led-row");
+      ledRow.innerHTML = Object.entries(LED_PALETTES).map(([id, pal]) => `
+        <button class="led-btn ${state.led === id ? "active" : ""}" data-led="${id}" type="button" title="${id}">
+          <span style="background:${pal.primary}"></span>
+        </button>
+      `).join("");
+      ledRow.querySelectorAll(".led-btn").forEach(b => {
+        b.addEventListener("click", () => {
+          state.led = b.dataset.led;
+          applyVisuals();
+        });
+      });
+
+      const moodsGrid = document.getElementById("moods-grid");
+      moodsGrid.innerHTML = MOODS.map(m => `
+        <button class="mood-btn ${state.emotion === m.id ? "active" : ""}" data-mood="${m.id}" type="button">
+          ${state.lang === "fa" ? m.fa : m.en}
+        </button>
+      `).join("");
+      moodsGrid.querySelectorAll(".mood-btn").forEach(b => {
+        b.addEventListener("click", () => {
+          state.emotion = b.dataset.mood;
+          boopIsland();
+          applyVisuals();
+        });
+      });
+    }
+
+    function boopIsland() {
+      const island = document.getElementById("dynamic-island");
+      island.classList.remove("boop");
+      void island.offsetWidth;
+      island.classList.add("boop");
+      setTimeout(() => island.classList.remove("boop"), 230);
+    }
+
+    const BOOP_MOODS = ["love", "wink", "laugh", "excited", "shy", "silly", "starry", "happy", "proud", "surprised"];
+    function triggerRandomReaction() {
+      const candidates = BOOP_MOODS.filter(m => m !== state.emotion);
+      state.emotion = candidates[Math.floor(Math.random() * candidates.length)];
+      boopIsland();
+      applyVisuals();
+    }
+
+    // UI events
+    document.getElementById("lang-toggle").addEventListener("click", () => {
+      state.lang = state.lang === "fa" ? "en" : "fa";
+      renderThemes();
+      renderControls();
+      applyVisuals();
+    });
+    document.getElementById("mode-toggle").addEventListener("click", () => {
+      state.mode = state.mode === "dark" ? "light" : "dark";
+      applyVisuals();
+    });
+    document.querySelectorAll(".tab-btn").forEach(b => {
+      b.addEventListener("click", () => {
+        state.cat = b.dataset.cat;
+        renderThemes();
+        applyVisuals();
+      });
+    });
+    document.querySelectorAll(".seg-btn[data-shape]").forEach(b => {
+      b.addEventListener("click", () => {
+        state.shape = b.dataset.shape;
+        applyVisuals();
+      });
+    });
+    document.getElementById("toggle-gaze").addEventListener("click", () => {
+      state.followCursor = !state.followCursor;
+      applyVisuals();
+    });
+    document.getElementById("toggle-blush").addEventListener("click", () => {
+      state.blush = !state.blush;
+      applyVisuals();
+    });
+    document.getElementById("toggle-particles").addEventListener("click", () => {
+      state.particles = !state.particles;
+      resetParticles();
+      applyVisuals();
+    });
+    document.getElementById("btn-listen-demo").addEventListener("click", () => {
+      state.emotion = state.emotion === "listening" ? "idle" : "listening";
+      boopIsland();
+      applyVisuals();
+    });
+    document.getElementById("btn-boop").addEventListener("click", triggerRandomReaction);
+    document.getElementById("dynamic-island").addEventListener("click", triggerRandomReaction);
+    document.getElementById("dynamic-island").addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); triggerRandomReaction(); }
+    });
+
+    // Safe clipboard copy (no alert)
+    document.getElementById("copy-embed").addEventListener("click", async () => {
+      const text = document.getElementById("embed-snippet").textContent;
+      let ok = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch {}
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch {}
+        ta.remove();
+      }
+      const btn = document.getElementById("copy-embed");
+      if (ok) {
+        btn.textContent = I18N[state.lang].copiedBtn;
+        setTimeout(() => { btn.textContent = I18N[state.lang].copyBtn; }, 1800);
+      }
+    });
+
+    // =========================================================================
+    // 27x11 LED Dot-Matrix Face Engine (faithfully matching Ava Flow)
+    // =========================================================================
+    const faceCanvas = document.getElementById("face-canvas");
+    const fctx = faceCanvas.getContext("2d");
+    const COLS = 27, ROWS = 11;
+    const grid = new Float32Array(COLS * ROWS);
+    const blushGrid = new Float32Array(COLS * ROWS);
+    const ptr = { x: 0, y: 0, tx: 0, ty: 0 };
+    const blink = { amount: 0, nextAt: performance.now() + 2400, closing: false, dbl: false };
+
+    function hexToRgb(hex) {
+      const n = parseInt(hex.replace("#", ""), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+    function addDot(ctx, shape, x, y, r) {
+      if (shape === "squircle") {
+        const s = r * 1.86;
+        ctx.roundRect(x - s / 2, y - s / 2, s, s, s * 0.34);
+      } else if (shape === "diamond") {
+        const s = r * 1.24;
+        ctx.moveTo(x, y - s); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s, y); ctx.closePath();
+      } else {
+        ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+    }
+
+    window.addEventListener("pointermove", e => {
+      if (!state.followCursor) return;
+      const rect = faceCanvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const vw = Math.max(window.innerWidth * 0.3, 180);
+      const vh = Math.max(window.innerHeight * 0.3, 160);
+      ptr.tx = Math.max(-1, Math.min(1, (e.clientX - cx) / vw));
+      ptr.ty = Math.max(-1, Math.min(1, (e.clientY - cy) / vh));
+    }, { passive: true });
+
+    const faceStart = performance.now();
+    let lastFace = 0;
+
+    function drawFace(now) {
+      requestAnimationFrame(drawFace);
+      if (document.hidden || now - lastFace < 26) return;
+      lastFace = now;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const W = 218, H = 66;
+      if (faceCanvas.width !== Math.round(W * dpr) || faceCanvas.height !== Math.round(H * dpr)) {
+        faceCanvas.width = Math.round(W * dpr);
+        faceCanvas.height = Math.round(H * dpr);
+      }
+      fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fctx.clearRect(0, 0, W, H);
+
+      const t = (now - faceStart) * 0.001;
+      const emo = state.emotion;
+      const shape = state.shape;
+      const theme = getTheme();
+      const pal = LED_PALETTES[state.led] || LED_PALETTES.ice;
+
+      const step = Math.min(W / (COLS + 0.5), H / (ROWS + 0.5));
+      const ox = (W - step * (COLS - 1)) / 2;
+      const oy = (H - step * (ROWS - 1)) / 2;
+      const dotR = step * 0.38;
+
+      const gazeOk = state.followCursor && ["idle","curious","happy","listening","surprised","proud","pout","silly","starry"].includes(emo);
+      const gxT = emo === "shy" ? -0.48 : emo === "pout" ? 0.36 : gazeOk ? ptr.tx : 0;
+      const gyT = emo === "shy" ? 0.56 : emo === "pout" ? 0.14 : gazeOk ? ptr.ty : 0;
+      ptr.x += (gxT - ptr.x) * 0.24;
+      ptr.y += (gyT - ptr.y) * 0.24;
+
+      if (["idle","curious","listening","speaking","shy","pout","silly"].includes(emo)) {
+        if (now >= blink.nextAt && !blink.closing && blink.amount <= 0.02) {
+          blink.closing = true;
+          blink.dbl = Math.random() < 0.28;
+        }
+        if (blink.closing) {
+          blink.amount = Math.min(1, blink.amount + 0.24);
+          if (blink.amount >= 1) blink.closing = false;
+        } else if (blink.amount > 0) {
+          blink.amount = Math.max(0, blink.amount - 0.19);
+          if (blink.amount === 0) {
+            blink.nextAt = blink.dbl ? now + 150 : now + 2200 + Math.random() * 2800;
+            blink.dbl = false;
+          }
+        }
+      } else blink.amount *= 0.65;
+
+      let activeHex = pal.primary;
+      if (emo === "error" || emo === "love") activeHex = "#FB7185";
+      else if (emo === "music") activeHex = "#C084FC";
+      else if (emo === "offline") activeHex = "#F59E0B";
+      else if (emo === "online") activeHex = "#34D399";
+      else if (emo === "vpn") activeHex = "#22D3EE";
+      else if (emo === "starry" && state.led === "ice") activeHex = "#FDE047";
+      else if (emo === "proud" && state.led === "ice") activeHex = "#FBBF24";
+      else if (emo === "pout" && state.led === "ice") activeHex = "#FDA4AF";
+      else if (emo === "silly" && state.led === "ice") activeHex = "#67E8F9";
+      else if (emo === "excited" && state.led === "ice") activeHex = "#34D399";
+
+      const [ar, ag, ab] = hexToRgb(activeHex);
+      const blushHex = emo === "music" ? "#34D399" : emo === "offline" ? "#FB7185" : emo === "vpn" ? "#67E8F9" : (emo === "love" || emo === "shy" || emo === "pout" || emo === "silly") ? "#FB7185" : theme.blush;
+      const [br, bg, bb] = hexToRgb(blushHex);
+
+      const gxOff = ptr.x * (COLS * 0.085);
+      const gyOff = ptr.y * (ROWS * 0.11);
+      const beat = emo === "music" ? Math.pow(Math.abs(Math.sin(t * 6.07)), 2) : 0;
+      const breath = Math.sin(t * 2.1) * 0.08;
+      const bob = emo === "music" ? -beat * 0.42 : emo === "happy" ? Math.sin(t * 6.5) * 0.2 : emo === "excited" ? -Math.abs(Math.sin(t * 8.2)) * 0.4 : emo === "laugh" ? Math.sin(t * 16) * 0.25 : emo === "starry" ? -Math.sin(t * 5.6) * 0.22 : emo === "silly" ? Math.sin(t * 7.2) * 0.24 : emo === "proud" ? -0.15 : emo === "pout" ? 0.15 : emo === "online" ? -Math.abs(Math.sin(t * 6)) * 0.25 : 0;
+
+      const hasBadge = emo === "offline" || emo === "online" || emo === "vpn";
+      const maxC = COLS - 1, maxR = ROWS - 1;
+      const cxFace = hasBadge ? maxC * 0.4 : maxC * 0.5;
+      const eSpace = hasBadge ? maxC * 0.165 : maxC * 0.21;
+      const eyeY = (emo === "sleepy" ? maxR * 0.37 : maxR * 0.34) + bob;
+      const eyeR = Math.max(1.85, maxR * 0.215);
+      const mouthY = maxR * 0.77 + bob * 0.65;
+      const mHalf = emo === "laugh" ? maxC * 0.2 : (emo === "happy" || emo === "excited") ? maxC * 0.175 : emo === "listening" ? maxC * 0.26 : emo === "thinking" ? maxC * 0.21 : (emo === "shy" || emo === "pout") ? maxC * 0.13 : maxC * 0.15;
+      const showBlush = state.blush && ["happy","love","shy","wink","laugh","excited","proud","starry","pout","silly"].includes(emo);
+      const simLvl = 0.25 + 0.62 * Math.abs(Math.sin(t * 5.5)) * (0.6 + 0.4 * Math.sin(t * 13));
+
+      const act = [], bls = [];
+      fctx.beginPath();
+
+      for (let r = 0; r < ROWS; r++) {
+        const py = oy + r * step;
+        const ey = r - gyOff;
+        const mdy = (r - mouthY) / Math.max(1.2, maxR * 0.16);
+        for (let c = 0; c < COLS; c++) {
+          const idx = r * COLS + c;
+          const px = ox + c * step;
+          const ex = c - gxOff;
+          let target = 0, bt = 0;
+
+          // Eyes
+          for (let ei = 0; ei < 2; ei++) {
+            const isL = ei === 0;
+            const ec = isL ? cxFace - eSpace : cxFace + eSpace;
+            const u = (ex - ec) / eyeR;
+            const v = (ey - eyeY) / eyeR;
+
+            if (emo === "love") {
+              const p = 1 + Math.sin(t * 7.2 + ei * 0.35) * 0.08;
+              const hx = (u / p) * 1.12, hy = (-v / p) * 1.05 + 0.18;
+              const a = hx * hx + hy * hy - 0.86;
+              if (a * a * a - hx * hx * hy * hy * hy <= 0.05) target = Math.max(target, 1);
+            } else if (emo === "laugh") {
+              const lu = u * (isL ? 1 : -1);
+              if (lu >= -0.88 && lu <= 0.82) {
+                const d = Math.abs(Math.abs(v) - Math.max(0, (0.62 - lu) * 0.72));
+                if (d < 0.36 && Math.abs(v) <= 1.08) target = Math.max(target, 1);
+              }
+            } else if (emo === "happy" || emo === "music" || emo === "online") {
+              const d = Math.abs(v - (-0.46 + u * u * (emo === "music" ? 0.78 + beat * 0.28 : 0.88)));
+              if (Math.abs(u) <= 1.08 && d < 0.38) target = Math.max(target, 1);
+            } else if (emo === "excited" || emo === "starry") {
+              const p = 1 + Math.sin(t * (emo === "starry" ? 8.2 : 10) + ei * 0.9) * 0.14;
+              const au = Math.abs(u) / p, av = Math.abs(v) / p;
+              const sd = Math.pow(au, 0.62) + Math.pow(av, 0.62);
+              if (sd <= 1.08) target = Math.max(target, 1);
+            } else if ((emo === "wink" || emo === "silly") && !isL) {
+              const d = Math.abs(v - (-0.28 + u * u * 0.65));
+              if (Math.abs(u) <= 1.05 && d < 0.38) target = Math.max(target, 1);
+            } else if (emo === "thinking") {
+              const scan = (Math.sin(t * 3.4) * 0.5 + 0.5) * 0.8 + 0.1;
+              const d = Math.hypot(u, (v + 0.12) * 1.05);
+              if (d <= 0.98) target = Math.max(target, 0.44 + 0.66 * Math.exp(-Math.pow(c / maxC - scan, 2) * 34));
+            } else if (emo === "surprised") {
+              const d = Math.hypot(u * 0.95, v * 0.92);
+              if (d <= 1.1 && d >= 0.44) target = Math.max(target, 1);
+            } else if (emo === "shy") {
+              const o = Math.max(0.2, 1 - blink.amount * 0.88);
+              if (Math.hypot(u * 1.04, (v - 0.22) / (o * 0.88)) <= 0.92) target = Math.max(target, 0.95);
+            } else if (emo === "error" || emo === "offline") {
+              const slope = isL ? -0.44 : 0.44;
+              const lid = -0.18 + u * slope;
+              if (Math.abs(u) <= 1.0 && Math.abs(v - lid) < 0.34 && v < 0.5) target = Math.max(target, 0.96);
+              if (Math.hypot(u * 1.05, (v - 0.45) * 1.15) <= 0.68 && v >= lid + 0.18) target = Math.max(target, 0.9);
+            } else if (emo === "sleepy") {
+              const lid = 0.36 + Math.sin(t * 1.2) * 0.1 - u * u * 0.34;
+              if (Math.abs(u) <= 1.02 && Math.abs(v - lid) < 0.34) target = Math.max(target, 0.72 + breath);
+            } else if (emo === "proud" || emo === "vpn") {
+              if (v >= -0.26 && Math.hypot(u * 0.95, (v - 0.16) * 1.2) <= 0.98) target = Math.max(target, 0.96);
+            } else if (emo === "pout") {
+              const brow = -0.34 + u * (isL ? 0.42 : -0.42);
+              if (Math.abs(u) <= 1.02 && Math.abs(v - brow) < 0.32) target = Math.max(target, 1);
+              if (Math.hypot(u * 1.05, (v - 0.32) * 1.15) <= 0.72 && v >= brow + 0.12) target = Math.max(target, 0.95);
+            } else {
+              const open = Math.max(0.16, 1 - blink.amount * 0.92);
+              let sx = 1, sy = open, lv = v;
+              if (emo === "listening") { const p = 1 + simLvl * 0.16; sx = p; sy = open * p; }
+              else if (emo === "curious") { if (isL) { sx = 1.08; sy = open * 1.14; lv = v + 0.18; } else { sx = 0.92; sy = open * 0.62; lv = v - 0.16; } }
+              else if (emo === "speaking") { sy = open * (1 + Math.sin(t * 8.5) * 0.05); }
+              const d = Math.hypot(u / sx, lv / sy);
+              if (d <= 0.98) target = Math.max(target, clamp01(1.24 - d * 0.42));
+            }
+          }
+
+          // Special side icons
+          if (emo === "music") {
+            if ((c <= 1 || c >= COLS - 2) && r >= 2 && r <= ROWS - 4) bt = Math.max(bt, 0.72 + beat * 0.3);
+            if (r === 0 && c >= 2 && c <= COLS - 3) bt = Math.max(bt, 0.48 + beat * 0.25);
+            const side = c === 3 ? 0 : c === COLS - 4 ? 1 : -1;
+            if (side !== -1 && r >= ROWS - 2 - (1.5 + Math.abs(Math.sin(t * 7.8 + side * 1.9)) * 3.8) && r <= ROWS - 2) bt = Math.max(bt, 0.92);
+          } else if (emo === "sleepy") {
+            const zp = (t * 0.52) % 1;
+            const zx = ex - (maxC * 0.87 + Math.sin(t * 2) * 0.3), zy = ey - (maxR * 0.45 - zp * 3.8);
+            if (Math.abs(zx) <= 1.3 && Math.abs(zy) <= 1.3 && (Math.abs(zy + 1.15) < 0.55 || Math.abs(zy - 1.15) < 0.55 || Math.abs(zy + zx) < 0.58)) target = Math.max(target, (1 - zp) * 0.92);
+          } else if (emo === "offline") {
+            const dxI = c - maxC * 0.84, dyI = r - maxR * 0.56, rad = Math.hypot(dxI, dyI);
+            if (Math.abs(dxI + dyI - 0.1) < 0.62 && Math.abs(dxI) < 2.9 && Math.abs(dyI) < 2.9) bt = Math.max(bt, 0.85);
+            else if (Math.hypot(dxI, dyI - 2.1) < 0.78 || (dyI < 0.8 && Math.abs(rad - 2.1) < 0.55) || (dyI < 0.2 && Math.abs(rad - 3.6) < 0.52)) target = Math.max(target, 0.36);
+          } else if (emo === "online") {
+            const bx = Math.round(maxC * 0.76);
+            const bi = c === bx ? 0 : c === bx + 2 ? 1 : c === bx + 4 ? 2 : -1;
+            if (bi !== -1 && r >= maxR - 2 - (bi + 1) * 1.9 && r <= maxR - 2) target = Math.max(target, 0.55 + 0.45 * Math.max(0, Math.sin(t * 6.4 - bi)));
+          } else if (emo === "vpn") {
+            const sx = (c - maxC * 0.84) / 2.6, sy = (r - maxR * 0.48) / 3.2;
+            const half = sy < 0.1 ? 0.95 : Math.max(0.05, 0.95 * (1 - (sy - 0.1) / 0.98));
+            if (sy >= -0.9 && sy <= 1.05 && Math.abs(sx) <= half) {
+              if (Math.abs(sy + 0.9) < 0.28 || Math.abs(Math.abs(sx) - half) < 0.36) target = Math.max(target, 0.92);
+              else if (Math.hypot(sx, sy - 0.02) < 0.36) bt = Math.max(bt, 0.95);
+            }
+          }
+
+          // Blush
+          if (showBlush) {
+            const cOff = eSpace + maxC * 0.13, cy = maxR * 0.63 + bob;
+            const cd = Math.min(Math.hypot((c - (cxFace - cOff)) / 1.9, (r - cy) / 1.1), Math.hypot((c - (cxFace + cOff)) / 1.9, (r - cy) / 1.1));
+            if (cd <= 1) bt = Math.max(bt, 0.78 * (1 - cd * 0.6));
+          }
+
+          // Mouth
+          const mdx = (c - cxFace) / mHalf;
+          if (Math.abs(mdx) <= 1.15) {
+            if (emo === "listening") {
+              const e = clamp01(simLvl * 1.2 * (0.45 + 0.55 * Math.abs(Math.sin(t * 11 + mdx * 3.1))));
+              if (Math.abs(mdy) <= 0.22 + e * 1.05) target = Math.max(target, 0.92);
+            } else if (emo === "thinking") {
+              if (Math.abs(mdy - Math.sin(t * 7.2 + mdx * 3.1) * 0.42) < 0.38) target = Math.max(target, 0.94);
+            } else if (emo === "speaking") {
+              if (Math.abs(mdy) <= 0.2 + 0.66 * Math.abs(Math.sin(t * 9.8)) * (1 - mdx * mdx * 0.68)) target = Math.max(target, 0.96);
+            } else if (emo === "laugh") {
+              if (mdy >= -0.34 && mdy <= 0.68 + Math.abs(Math.sin(t * 15)) * 0.2 - mdx * mdx * 0.76 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.98);
+            } else if (emo === "surprised" || emo === "starry") {
+              const d = Math.hypot(c - cxFace, r - mouthY);
+              if (d <= 1.12 && d >= 0.4) target = Math.max(target, 0.98);
+            } else if (emo === "shy") {
+              if (Math.abs(mdy - (Math.abs(Math.sin(mdx * Math.PI * 0.95)) * 0.36 - 0.12)) < 0.38 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.9);
+            } else if (emo === "music") {
+              if (Math.abs(mdy) <= 0.28 + 0.78 * Math.abs(Math.sin(t * 9.5 + mdx * 3.8)) * (0.65 + beat * 0.45) * (1 - mdx * mdx * 0.4) && Math.abs(mdx) <= 1) target = Math.max(target, 0.95);
+            } else if (["happy","excited","wink","love","online"].includes(emo)) {
+              if (Math.abs(mdy - (0.36 - mdx * mdx * 0.76)) < 0.42 && Math.abs(mdx) <= 1) target = Math.max(target, 0.98);
+            } else if (emo === "curious") {
+              if (Math.abs(mdy - mdx * 0.38) < 0.38 && Math.abs(mdx) <= 0.85) target = Math.max(target, 0.94);
+            } else if (emo === "error" || emo === "offline") {
+              if (Math.abs(mdy - (-0.26 + mdx * mdx * 0.7)) < 0.38 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.9);
+            } else if (emo === "sleepy") {
+              if (Math.hypot((c - cxFace) / 1.05, (r - mouthY) / 0.7) < 1) target = Math.max(target, 0.65);
+            } else if (emo === "proud" || emo === "vpn") {
+              if (Math.abs(mdy - (0.26 - mdx * 0.32 - mdx * mdx * 0.3)) < 0.38 && mdx > -0.75 && mdx < 1.02) target = Math.max(target, 0.98);
+            } else if (emo === "pout") {
+              if (Math.abs(mdy - (-0.28 + mdx * mdx * 0.92)) < 0.38 && Math.abs(mdx) <= 0.82) target = Math.max(target, 0.96);
+            } else if (emo === "silly") {
+              if (Math.abs(mdy - (0.12 - mdx * mdx * 0.42)) < 0.36 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.96);
+              if (Math.hypot((mdx - 0.34) / 0.34, (mdy - (0.68 + Math.sin(t * 9) * 0.1)) / 0.52) <= 1) bt = Math.max(bt, 0.98);
+            } else {
+              if (Math.abs(mdy - (0.22 - mdx * mdx * 0.5)) < 0.36 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.9);
+            }
+          }
+
+          const val = (grid[idx] || 0) + (target - (grid[idx] || 0)) * (target > (grid[idx] || 0) ? 0.44 : 0.25);
+          grid[idx] = val;
+          const bVal = (blushGrid[idx] || 0) + (bt - (blushGrid[idx] || 0)) * 0.22;
+          blushGrid[idx] = bVal;
+
+          if (val > 0.06) act.push([px, py, val]);
+          else if (bVal > 0.08) bls.push([px, py, bVal]);
+          else addDot(fctx, shape, px, py, dotR * 0.62);
+        }
+      }
+
+      fctx.fillStyle = pal.dim;
+      fctx.fill();
+
+      if (act.length) {
+        fctx.fillStyle = `rgb(${ar},${ag},${ab})`;
+        fctx.globalAlpha = 0.22;
+        fctx.beginPath();
+        for (const [x, y, v] of act) if (v > 0.35) addDot(fctx, shape, x, y, dotR * (1.55 + v * 0.35));
+        fctx.fill();
+
+        fctx.globalAlpha = 0.96;
+        fctx.beginPath();
+        for (const [x, y, v] of act) addDot(fctx, shape, x, y, dotR * (0.76 + v * 0.3));
+        fctx.fill();
+        fctx.globalAlpha = 1;
+      }
+
+      if (bls.length) {
+        fctx.fillStyle = `rgb(${br},${bg},${bb})`;
+        fctx.globalAlpha = 0.78;
+        fctx.beginPath();
+        for (const [x, y] of bls) addDot(fctx, shape, x, y, dotR * 0.85);
+        fctx.fill();
+        fctx.globalAlpha = 1;
+      }
+    }
+
+    // =========================================================================
+    // Ambient Seasonal Particle Canvas
+    // =========================================================================
+    const pCanvas = document.getElementById("particle-canvas");
+    const pctx = pCanvas.getContext("2d");
+    let particles = [];
+
+    function resizeP() {
+      pCanvas.width = window.innerWidth;
+      pCanvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resizeP, { passive: true });
+    resizeP();
+
+    function resetParticles() {
+      const th = getTheme();
+      if (!state.particles || th.fx === "none") {
+        particles = [];
+        pctx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+        return;
+      }
+      const count = th.fx === "rain" ? 42 : th.fx === "aurora" ? 5 : th.fx === "scan" ? 1 : 28;
+      particles = Array.from({ length: count }, (_, i) => ({
+        x: Math.random() * pCanvas.width,
+        y: Math.random() * pCanvas.height,
+        r: th.fx === "aurora" ? 180 + Math.random() * 140 : th.fx === "leaves" ? 5 + Math.random() * 4 : th.fx === "bubbles" ? 3 + Math.random() * 6 : 2 + Math.random() * 3.5,
+        vx: (Math.random() - 0.5) * (th.fx === "leaves" ? 1.2 : 0.45),
+        vy: th.fx === "rain" ? 6 + Math.random() * 4 : (th.fx === "bubbles" || th.fx === "embers" || th.fx === "lanterns") ? -(0.4 + Math.random() * 0.9) : 0.45 + Math.random() * 1.1,
+        a: 0.25 + Math.random() * 0.55,
+        p: Math.random() * Math.PI * 2,
+        c: th.fxCol[i % th.fxCol.length],
+      }));
+    }
+
+    let lastP = 0;
+    function drawParticles(now) {
+      requestAnimationFrame(drawParticles);
+      if (document.hidden || now - lastP < 36) return;
+      lastP = now;
+      const th = getTheme();
+      pctx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+      if (!state.particles || th.fx === "none" || !particles.length) return;
+      const t = now * 0.001;
+
+      if (th.fx === "scan") {
+        const y = (t * 95) % pCanvas.height;
+        const g = pctx.createLinearGradient(0, y - 35, 0, y + 6);
+        g.addColorStop(0, "rgba(74,222,128,0)");
+        g.addColorStop(1, "rgba(74,222,128,0.12)");
+        pctx.fillStyle = g;
+        pctx.fillRect(0, y - 35, pCanvas.width, 41);
+        return;
+      }
+
+      for (const pt of particles) {
+        pt.p += 0.03;
+        pt.x += pt.vx + (th.fx === "snow" || th.fx === "blossom" || th.fx === "leaves" ? Math.sin(pt.p) * 0.45 : 0);
+        pt.y += pt.vy;
+        if (pt.y > pCanvas.height + 20) { pt.y = -20; pt.x = Math.random() * pCanvas.width; }
+        if (pt.y < -40) { pt.y = pCanvas.height + 20; pt.x = Math.random() * pCanvas.width; }
+        if (pt.x > pCanvas.width + 20) pt.x = -20;
+        if (pt.x < -20) pt.x = pCanvas.width + 20;
+
+        pctx.save();
+        pctx.fillStyle = pt.c;
+        pctx.strokeStyle = pt.c;
+
+        if (th.fx === "aurora") {
+          pctx.globalAlpha = 0.08;
+          const rg = pctx.createRadialGradient(pt.x, pt.y * 0.45, 10, pt.x, pt.y * 0.45, pt.r);
+          rg.addColorStop(0, pt.c);
+          rg.addColorStop(1, "transparent");
+          pctx.fillStyle = rg;
+          pctx.beginPath();
+          pctx.arc(pt.x, pt.y * 0.45, pt.r, 0, Math.PI * 2);
+          pctx.fill();
+        } else if (th.fx === "rain") {
+          pctx.globalAlpha = pt.a * 0.55;
+          pctx.lineWidth = 1.2;
+          pctx.beginPath();
+          pctx.moveTo(pt.x, pt.y);
+          pctx.lineTo(pt.x - 1.5, pt.y + 13);
+          pctx.stroke();
+        } else if (th.fx === "bubbles") {
+          pctx.globalAlpha = pt.a * 0.5;
+          pctx.lineWidth = 1.2;
+          pctx.beginPath();
+          pctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+          pctx.stroke();
+        } else if (th.fx === "leaves" || th.fx === "blossom") {
+          pctx.globalAlpha = pt.a * 0.72;
+          pctx.translate(pt.x, pt.y);
+          pctx.rotate(pt.p * 0.8);
+          pctx.beginPath();
+          pctx.ellipse(0, 0, pt.r, pt.r * 0.55, 0, 0, Math.PI * 2);
+          pctx.fill();
+        } else if (th.fx === "fireflies" || th.fx === "lanterns") {
+          pctx.globalAlpha = pt.a * (0.4 + 0.6 * Math.abs(Math.sin(pt.p * 1.4)));
+          pctx.beginPath();
+          pctx.arc(pt.x, pt.y, th.fx === "lanterns" ? pt.r * 1.5 : pt.r, 0, Math.PI * 2);
+          pctx.fill();
+        } else {
+          pctx.globalAlpha = pt.a * 0.7;
+          pctx.beginPath();
+          pctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+          pctx.fill();
+        }
+        pctx.restore();
+      }
+    }
+
+    // Boot
+    renderThemes();
+    renderControls();
+    resetParticles();
+    applyVisuals();
+    requestAnimationFrame(drawFace);
+    requestAnimationFrame(drawParticles);
+  </script>
+</body>
+</html>
