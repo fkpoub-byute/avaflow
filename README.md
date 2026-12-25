@@ -11,7 +11,7 @@
   <a href="https://github.com/fkpoub-byute/avaflow/releases/latest">
     <img src="https://img.shields.io/badge/Download-AvaFlow--Setup.exe-34d399?style=for-the-badge&logo=windows&logoColor=0b0d12" alt="Download Windows Installer" />
   </a>
-  <img src="https://img.shields.io/badge/Version-v2.2.0-38bdf8?style=for-the-badge" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v2.2.1-38bdf8?style=for-the-badge" alt="Version" />
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(x64)-0ea5e9?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows x64" />
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/License-Proprietary%20(Free%20to%20Use)-a78bfa?style=for-the-badge" alt="Proprietary License" />

@@ -6,7 +6,7 @@ const PACKAGE_JSON = JSON.stringify(
   {
     name: "avaflow-desktop",
     productName: "AvaFlow",
-    version: "2.2.0",
+    version: "2.2.1",
     description: "Ava Flow (آوا فلو) Dynamic Island Speech-to-Text for Windows",
     main: "electron/main.cjs",
     scripts: {
@@ -226,7 +226,7 @@ const path = require("path");
 const os = require("os");
 const { execFile, spawn } = require("child_process");
 
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.2.1";
 const GITHUB_OWNER = "fkpoub-byute";
 const GITHUB_REPO = "avaflow";
 const GITHUB_RELEASES_API = \`https://api.github.com/repos/\${GITHUB_OWNER}/\${GITHUB_REPO}/releases/latest\`;
@@ -3676,7 +3676,7 @@ if not exist "node_modules\\electron" (
 start "" cmd /c "npm start"
 `;
 
-const README_FA = `آوا فلو (Ava Flow Desktop v2.2.0) - نسخه دسکتاپ تجاری ویندوز
+const README_FA = `آوا فلو (Ava Flow Desktop v2.2.1) - نسخه دسکتاپ تجاری ویندوز
 ================================================================
 
 ویژگی‌های نسخه ۲.۲.۰:
@@ -3856,6 +3856,10 @@ jobs:
             "",
             "**Download:** Click \`\`AvaFlow-Setup.exe\`\` below to install on Windows 10/11 (x64).",
             "**دانلود:** فقط فایل \`\`AvaFlow-Setup.exe\`\` زیر را دانلود و نصب کنید.",
+            "- Fixed unpinned Dynamic Island auto-collapse & top-edge tucking (with native cursor-outside detection)",
+            "- Added lively autonomous idle mood cycling so the face keeps changing naturally",
+            "- Redesigned Music (curved headphones + live EQ), Offline (slashed Wi-Fi), and Online (rippling Wi-Fi) faces",
+            "- Removed VPN face & background adapter scanning",
             "- License: Proprietary (All Rights Reserved)",
             "- Support: ali.1600.ashrafi@gmail.com"
           ) -join "\`n"
