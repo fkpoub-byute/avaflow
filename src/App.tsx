@@ -232,10 +232,12 @@ export default function App() {
 
   const [overrideEmotion, setOverrideEmotion] = useState<FaceEmotion | null>(null);
   const [transientEmotion, setTransientEmotion] = useState<FaceEmotion | null>(null);
+  const [ambientMood, setAmbientMood] = useState<FaceEmotion | null>(null);
   const [isSleepy, setIsSleepy] = useState(false);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const lastMusicPlayingRef = useRef(false);
-  const lastVpnConnectedRef = useRef(false);
+  const lastAmbientIdxRef = useRef(-1);
+  const overrideClearTimerRef = useRef<number | null>(null);
 
   const [currentText, setCurrentText] = useState("");
   const [interimText, setInterimText] = useState("");
@@ -643,7 +645,7 @@ export default function App() {
     };
   }, [appearance.detectNetworkVpn, soundSettings, flashEmotion, notify]);
 
-  // Live Electron Windows media (music) & VPN adapter watchers
+  // Live Electron Windows media (music) watcher
   useEffect(() => {
     const bridge = window.avaflowDesktop;
     if (!bridge?.isDesktop) return;
@@ -661,17 +663,6 @@ export default function App() {
       lastMusicPlayingRef.current = next;
     };
 
-    const handleNetwork = (status: { vpnConnected: boolean; vpnAdapter?: string }) => {
-      if (cancelled) return;
-      const next = Boolean(status?.vpnConnected);
-      if (next && !lastVpnConnectedRef.current && appearance.detectNetworkVpn !== false) {
-        playEmotionSound("vpn", soundSettings, true);
-        flashEmotion("vpn", 3600);
-        notify(`VPN متصل شد${status.vpnAdapter ? ` (${status.vpnAdapter})` : ""}`);
-      }
-      lastVpnConnectedRef.current = next;
-    };
-
     bridge.getMediaStatus?.().then((s) => {
       if (s) {
         lastMusicPlayingRef.current = Boolean(s.playing);
@@ -679,18 +670,86 @@ export default function App() {
       }
     }).catch(() => {});
 
-    bridge.getNetworkStatus?.().then((s) => {
-      if (s) lastVpnConnectedRef.current = Boolean(s.vpnConnected);
-    }).catch(() => {});
-
     const unsubMedia = bridge.onMediaStatus?.(handleMedia);
-    const unsubNet = bridge.onNetworkStatus?.(handleNetwork);
     return () => {
       cancelled = true;
       unsubMedia?.();
-      unsubNet?.();
     };
-  }, [appearance.detectMusic, appearance.detectNetworkVpn, soundSettings, flashEmotion, notify]);
+  }, [appearance.detectMusic, soundSettings, notify]);
+
+  // Autonomous lively idle mood cycle so the face keeps expressing naturally instead of freezing on one face
+  useEffect(() => {
+    if (
+      appearance.ecoMode ||
+      expanded ||
+      isRecording ||
+      isProcessing ||
+      isTransforming ||
+      isSpeaking ||
+      isMusicPlaying ||
+      overrideEmotion ||
+      transientEmotion ||
+      isHoveringIsland ||
+      isSleepy
+    ) {
+      setAmbientMood(null);
+      return;
+    }
+
+    const cycleMoods: FaceEmotion[] = [
+      "happy",
+      "curious",
+      "wink",
+      "shy",
+      "proud",
+      "starry",
+      "silly",
+      "laugh",
+      "love",
+      "pout",
+      "surprised",
+    ];
+    let holdTimer: number | null = null;
+    let nextTimer: number | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      nextTimer = window.setTimeout(() => {
+        if (document.hidden) {
+          scheduleNext(8000);
+          return;
+        }
+        let idx = Math.floor(Math.random() * cycleMoods.length);
+        if (idx === lastAmbientIdxRef.current) {
+          idx = (idx + 1) % cycleMoods.length;
+        }
+        lastAmbientIdxRef.current = idx;
+        setAmbientMood(cycleMoods[idx]);
+        holdTimer = window.setTimeout(() => {
+          setAmbientMood(null);
+          scheduleNext(6500 + Math.random() * 5500);
+        }, 3200 + Math.random() * 1400);
+      }, delayMs);
+    };
+
+    scheduleNext(3600 + Math.random() * 1800);
+
+    return () => {
+      if (nextTimer) window.clearTimeout(nextTimer);
+      if (holdTimer) window.clearTimeout(holdTimer);
+    };
+  }, [
+    appearance.ecoMode,
+    expanded,
+    isRecording,
+    isProcessing,
+    isTransforming,
+    isSpeaking,
+    isMusicPlaying,
+    overrideEmotion,
+    transientEmotion,
+    isHoveringIsland,
+    isSleepy,
+  ]);
 
   const handleTestLiveState = useCallback(
     (emo: FaceEmotion, label: string) => {
@@ -725,7 +784,9 @@ export default function App() {
                 ? "curious"
                 : isSleepy && !expanded
                   ? "sleepy"
-                  : "idle";
+                  : ambientMood && !expanded
+                    ? ambientMood
+                    : "idle";
 
   const handleAppearanceChange = useCallback((patch: Partial<AppearanceConfig>) => {
     setAppearance((prev) => ({ ...prev, ...patch }));
@@ -1358,10 +1419,21 @@ export default function App() {
   const handlePreviewEmotion = useCallback(
     (emo: FaceEmotion) => {
       playEmotionSound(emo, soundSettings, true);
-      setOverrideEmotion(emo === "idle" ? null : emo);
-      if (emo !== "idle") {
-        flashEmotion(emo, 2800);
+      if (overrideClearTimerRef.current) {
+        window.clearTimeout(overrideClearTimerRef.current);
+        overrideClearTimerRef.current = null;
       }
+      if (emo === "idle") {
+        setOverrideEmotion(null);
+        return;
+      }
+      setOverrideEmotion(emo);
+      flashEmotion(emo, 3200);
+      // Automatically return to lively ambient expressions after previewing so the face never stays stuck
+      overrideClearTimerRef.current = window.setTimeout(() => {
+        setOverrideEmotion(null);
+        overrideClearTimerRef.current = null;
+      }, 5500);
     },
     [flashEmotion, soundSettings],
   );
@@ -1573,7 +1645,8 @@ export default function App() {
               setAppearance((a) => (a.autoHideTop ? { ...a, autoHideTop: false } : a));
               notify("آوا فلو در بالای صفحه ثابت (سنجاق) شد");
             } else {
-              notify("سنجاق آوا فلو برداشته شد");
+              setAppearance((a) => (a.autoHideTop ? a : { ...a, autoHideTop: true }));
+              notify("سنجاق برداشته شد — به‌زودی به بالا جمع می‌شود");
             }
             return next;
           });

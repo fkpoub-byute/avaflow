@@ -19,8 +19,7 @@ export type FaceEmotion =
   | "silly"
   | "music"
   | "offline"
-  | "online"
-  | "vpn";
+  | "online";
 
 export type EyeStyle = "dual";
 
@@ -235,7 +234,7 @@ export interface AppearanceConfig {
   maxBandwidthKBps?: number; // 0 = unlimited
   // First-run onboarding completion flag
   onboardingDone?: boolean;
-  // Live ambient system states (music playback, internet drop/restore, VPN connection)
+  // Live ambient system states (music playback, internet drop/restore)
   detectMusic?: boolean;
   detectNetworkVpn?: boolean;
 }
@@ -449,7 +448,6 @@ export const EMOTION_LABELS: { id: FaceEmotion; label: string }[] = [
   { id: "music", label: "موسیقی" },
   { id: "offline", label: "قطع اینترنت" },
   { id: "online", label: "وصل اینترنت" },
-  { id: "vpn", label: "اتصال VPN" },
 ];
 
 export const SOUND_PACK_LABELS: { id: SoundPackId; label: string; desc: string }[] = [

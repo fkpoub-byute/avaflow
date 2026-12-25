@@ -82,6 +82,11 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
     ipcRenderer.on("overlay:cursor-gaze", listener);
     return () => ipcRenderer.removeListener("overlay:cursor-gaze", listener);
   },
+  onCursorOutside: (cb) => {
+    const listener = (_event, outside) => cb(Boolean(outside));
+    ipcRenderer.on("overlay:cursor-outside", listener);
+    return () => ipcRenderer.removeListener("overlay:cursor-outside", listener);
+  },
   onTopEdgeHover: (cb) => {
     const listener = () => cb();
     ipcRenderer.on("overlay:top-edge-hover", listener);
@@ -1828,6 +1833,7 @@ let lastTopEdgeEmitMs = 0;
 let lastZOrderKickMs = 0;
 let lastCursorX = -9999;
 let lastCursorY = -9999;
+let lastCursorOutside = false;
 let lastGazeX = 99;
 let lastGazeY = 99;
 
@@ -1893,7 +1899,18 @@ function startGazeAndHandleTimer() {
       return;
     }
 
-    // Skip immediately when mouse hasn't moved
+    // Track whether the cursor is outside the tight window so unpinned auto-collapse NEVER misses a fast exit
+    const outsideWin =
+      pt.x < b.x - 14 ||
+      pt.x > b.x + b.width + 14 ||
+      pt.y < b.y - 10 ||
+      pt.y > b.y + b.height + 14;
+    if (outsideWin !== lastCursorOutside) {
+      lastCursorOutside = outsideWin;
+      try { mainWindow.webContents.send("overlay:cursor-outside", outsideWin); } catch {}
+    }
+
+    // Skip gaze IPC when mouse hasn't moved
     if (Math.abs(pt.x - lastCursorX) < 2 && Math.abs(pt.y - lastCursorY) < 2) return;
     lastCursorX = pt.x;
     lastCursorY = pt.y;
@@ -3454,28 +3471,12 @@ function startOrStopRulesWatcher() {
   }
 }
 
-// ===== Live System State Watchers: Media (Music) & VPN/Network =====
+// ===== Live System State Watchers: Media (Music) =====
 let liveWatchTimer = null;
 let liveWatchBusy = false;
 let lastMediaStatus = { playing: false, title: "", artist: "", sourceApp: "" };
-let lastVpnStatus = { vpnConnected: false, vpnAdapter: "" };
-const VPN_ADAPTER_REGEX =
-  /tun|tap|wg|wireguard|openvpn|proton|nord|mullvad|windscribe|warp|cloudflare|clash|v2ray|xray|sing-box|singbox|hiddify|nekoray|nekobox|anyconnect|cisco|tailscale|zerotier|outline|psiphon|ppp|sstp/i;
 
 function detectVpnNetworkStatus() {
-  try {
-    const ifaces = os.networkInterfaces() || {};
-    for (const name of Object.keys(ifaces)) {
-      if (!VPN_ADAPTER_REGEX.test(name)) continue;
-      const addrs = Array.isArray(ifaces[name]) ? ifaces[name] : [];
-      const active = addrs.some((a) => a && !a.internal && (a.family === "IPv4" || a.family === "IPv6"));
-      if (active) {
-        return { vpnConnected: true, vpnAdapter: name };
-      }
-    }
-  } catch {
-    // ignore interface errors
-  }
   return { vpnConnected: false, vpnAdapter: "" };
 }
 
@@ -3502,18 +3503,9 @@ async function queryMediaStatusWin32() {
 
 async function pollLiveStatesOnce() {
   if (liveWatchBusy || !mainWindow || mainWindow.isDestroyed()) return;
-  if (!liveDetectVpn && !liveDetectMusic) return;
+  if (!liveDetectMusic) return;
   liveWatchBusy = true;
   try {
-    if (liveDetectVpn) {
-      const vpn = detectVpnNetworkStatus();
-      if (vpn.vpnConnected !== lastVpnStatus.vpnConnected || vpn.vpnAdapter !== lastVpnStatus.vpnAdapter) {
-        lastVpnStatus = vpn;
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send("network:status", vpn);
-        }
-      }
-    }
     if (liveDetectMusic && process.platform === "win32" && mainWindow.isVisible() && win32WorkerReady) {
       const media = await queryMediaStatusWin32();
       if (

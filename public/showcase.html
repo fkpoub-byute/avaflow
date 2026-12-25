@@ -780,7 +780,7 @@
         </div>
 
         <div class="moods-wrap">
-          <span class="ctrl-label" data-i18n="moodsLabel">حالت‌ها و احساسات زنده (۲۲ حالت)</span>
+          <span class="ctrl-label" data-i18n="moodsLabel">حالت‌ها و احساسات زنده (۲۱ حالت)</span>
           <div class="moods-grid" id="moods-grid"></div>
         </div>
       </section>
@@ -867,7 +867,7 @@
         gazeOn: "دنبال کردن چشم",
         blushOn: "گونه‌های سرخ",
         fxOn: "ذرات تم",
-        moodsLabel: "حالت‌ها و احساسات زنده (۲۲ حالت)",
+        moodsLabel: "حالت‌ها و احساسات زنده (۲۱ حالت)",
         f1Title: "تایپ مستقیم در همه برنامه‌ها",
         f1Desc: "تزریق هوشمند متن از طریق موتور بومی ویندوز در نوار آدرس کروم، Word، Notepad، تلگرام و Terminal با بازیابی خودکار کلیپ‌بورد.",
         f2Title: "تبدیل صوت آفلاین و ابری",
@@ -912,7 +912,7 @@
         gazeOn: "Eye Tracking",
         blushOn: "Blush Cheeks",
         fxOn: "Theme Particles",
-        moodsLabel: "Live Moods & States (22)",
+        moodsLabel: "Live Moods & States (21)",
         f1Title: "Direct Win32 Text Injection",
         f1Desc: "Injects dictated text directly into Chrome's URL bar, Word, Notepad, Telegram, and Windows Terminal with automatic clipboard restore.",
         f2Title: "Offline Whisper & Cloud APIs",
@@ -992,7 +992,6 @@
       { id:"music", fa:"موسیقی", en:"Music" },
       { id:"offline", fa:"قطع اینترنت", en:"Offline" },
       { id:"online", fa:"وصل اینترنت", en:"Online" },
-      { id:"vpn", fa:"اتصال VPN", en:"VPN" },
     ];
 
     // State
@@ -1314,10 +1313,9 @@
 
       let activeHex = pal.primary;
       if (emo === "error" || emo === "love") activeHex = "#FB7185";
-      else if (emo === "music") activeHex = "#C084FC";
+      else if (emo === "music") activeHex = "#A78BFA";
       else if (emo === "offline") activeHex = "#F59E0B";
       else if (emo === "online") activeHex = "#34D399";
-      else if (emo === "vpn") activeHex = "#22D3EE";
       else if (emo === "starry" && state.led === "ice") activeHex = "#FDE047";
       else if (emo === "proud" && state.led === "ice") activeHex = "#FBBF24";
       else if (emo === "pout" && state.led === "ice") activeHex = "#FDA4AF";
@@ -1325,7 +1323,7 @@
       else if (emo === "excited" && state.led === "ice") activeHex = "#34D399";
 
       const [ar, ag, ab] = hexToRgb(activeHex);
-      const blushHex = emo === "music" ? "#34D399" : emo === "offline" ? "#FB7185" : emo === "vpn" ? "#67E8F9" : (emo === "love" || emo === "shy" || emo === "pout" || emo === "silly") ? "#FB7185" : theme.blush;
+      const blushHex = emo === "music" ? "#2DD4BF" : emo === "offline" ? "#FB7185" : emo === "online" ? "#A7F3D0" : (emo === "love" || emo === "shy" || emo === "pout" || emo === "silly") ? "#FB7185" : theme.blush;
       const [br, bg, bb] = hexToRgb(blushHex);
 
       const gxOff = ptr.x * (COLS * 0.085);
@@ -1334,15 +1332,15 @@
       const breath = Math.sin(t * 2.1) * 0.08;
       const bob = emo === "music" ? -beat * 0.42 : emo === "happy" ? Math.sin(t * 6.5) * 0.2 : emo === "excited" ? -Math.abs(Math.sin(t * 8.2)) * 0.4 : emo === "laugh" ? Math.sin(t * 16) * 0.25 : emo === "starry" ? -Math.sin(t * 5.6) * 0.22 : emo === "silly" ? Math.sin(t * 7.2) * 0.24 : emo === "proud" ? -0.15 : emo === "pout" ? 0.15 : emo === "online" ? -Math.abs(Math.sin(t * 6)) * 0.25 : 0;
 
-      const hasBadge = emo === "offline" || emo === "online" || emo === "vpn";
+      const hasBadge = emo === "offline" || emo === "online";
       const maxC = COLS - 1, maxR = ROWS - 1;
-      const cxFace = hasBadge ? maxC * 0.4 : maxC * 0.5;
-      const eSpace = hasBadge ? maxC * 0.165 : maxC * 0.21;
+      const cxFace = hasBadge ? maxC * 0.31 : maxC * 0.5;
+      const eSpace = hasBadge ? maxC * 0.138 : emo === "music" ? maxC * 0.185 : maxC * 0.21;
       const eyeY = (emo === "sleepy" ? maxR * 0.37 : maxR * 0.34) + bob;
       const eyeR = Math.max(1.85, maxR * 0.215);
       const mouthY = maxR * 0.77 + bob * 0.65;
-      const mHalf = emo === "laugh" ? maxC * 0.2 : (emo === "happy" || emo === "excited") ? maxC * 0.175 : emo === "listening" ? maxC * 0.26 : emo === "thinking" ? maxC * 0.21 : (emo === "shy" || emo === "pout") ? maxC * 0.13 : maxC * 0.15;
-      const showBlush = state.blush && ["happy","love","shy","wink","laugh","excited","proud","starry","pout","silly"].includes(emo);
+      const mHalf = emo === "laugh" ? maxC * 0.2 : (emo === "happy" || emo === "excited" || emo === "music") ? maxC * 0.18 : emo === "listening" ? maxC * 0.26 : emo === "thinking" ? maxC * 0.21 : (emo === "shy" || emo === "pout") ? maxC * 0.13 : maxC * 0.15;
+      const showBlush = state.blush && ["happy","love","shy","wink","laugh","excited","proud","starry","pout","silly","online"].includes(emo);
       const simLvl = 0.25 + 0.62 * Math.abs(Math.sin(t * 5.5)) * (0.6 + 0.4 * Math.sin(t * 13));
 
       const act = [], bls = [];
@@ -1405,7 +1403,7 @@
             } else if (emo === "sleepy") {
               const lid = 0.36 + Math.sin(t * 1.2) * 0.1 - u * u * 0.34;
               if (Math.abs(u) <= 1.02 && Math.abs(v - lid) < 0.34) target = Math.max(target, 0.72 + breath);
-            } else if (emo === "proud" || emo === "vpn") {
+            } else if (emo === "proud") {
               if (v >= -0.26 && Math.hypot(u * 0.95, (v - 0.16) * 1.2) <= 0.98) target = Math.max(target, 0.96);
             } else if (emo === "pout") {
               const brow = -0.34 + u * (isL ? 0.42 : -0.42);
@@ -1422,31 +1420,36 @@
             }
           }
 
-          // Special side icons
+          // Special side icons (redesigned music headphones, slashed offline Wi-Fi, rippling online Wi-Fi)
           if (emo === "music") {
-            if ((c <= 1 || c >= COLS - 2) && r >= 2 && r <= ROWS - 4) bt = Math.max(bt, 0.72 + beat * 0.3);
-            if (r === 0 && c >= 2 && c <= COLS - 3) bt = Math.max(bt, 0.48 + beat * 0.25);
+            const cupL = c === 0 && r >= 3 && r <= ROWS - 3;
+            const cupR = c === COLS - 1 && r >= 3 && r <= ROWS - 3;
+            const padL = c === 1 && r >= 4 && r <= ROWS - 4;
+            const padR = c === COLS - 2 && r >= 4 && r <= ROWS - 4;
+            const band = (r === 0 && c >= 3 && c <= COLS - 4) ||
+              (r === 1 && (c === 1 || c === 2 || c === COLS - 3 || c === COLS - 2)) ||
+              (r === 2 && (c === 0 || c === 1 || c === COLS - 2 || c === COLS - 1));
+            if (cupL || cupR || padL || padR) target = Math.max(target, 0.76 + beat * 0.28);
+            else if (band) target = Math.max(target, 0.56 + beat * 0.26);
             const side = c === 3 ? 0 : c === COLS - 4 ? 1 : -1;
-            if (side !== -1 && r >= ROWS - 2 - (1.5 + Math.abs(Math.sin(t * 7.8 + side * 1.9)) * 3.8) && r <= ROWS - 2) bt = Math.max(bt, 0.92);
+            if (side !== -1 && r >= ROWS - 2 - (1.6 + Math.abs(Math.sin(t * 8.2 + side * 1.7)) * (ROWS * 0.44)) && r <= ROWS - 2) bt = Math.max(bt, 0.94);
           } else if (emo === "sleepy") {
             const zp = (t * 0.52) % 1;
             const zx = ex - (maxC * 0.87 + Math.sin(t * 2) * 0.3), zy = ey - (maxR * 0.45 - zp * 3.8);
             if (Math.abs(zx) <= 1.3 && Math.abs(zy) <= 1.3 && (Math.abs(zy + 1.15) < 0.55 || Math.abs(zy - 1.15) < 0.55 || Math.abs(zy + zx) < 0.58)) target = Math.max(target, (1 - zp) * 0.92);
           } else if (emo === "offline") {
-            const dxI = c - maxC * 0.84, dyI = r - maxR * 0.56, rad = Math.hypot(dxI, dyI);
-            if (Math.abs(dxI + dyI - 0.1) < 0.62 && Math.abs(dxI) < 2.9 && Math.abs(dyI) < 2.9) bt = Math.max(bt, 0.85);
-            else if (Math.hypot(dxI, dyI - 2.1) < 0.78 || (dyI < 0.8 && Math.abs(rad - 2.1) < 0.55) || (dyI < 0.2 && Math.abs(rad - 3.6) < 0.52)) target = Math.max(target, 0.36);
+            const dxI = c - maxC * 0.8, dyI = r - maxR * 0.72, rad = Math.hypot(dxI, dyI);
+            const inFan = dyI <= 0.35 && Math.abs(dxI) <= -dyI * 1.25 + 1.1;
+            const onSlash = Math.abs(dxI + dyI + 1.7) < 0.48 && dxI >= -3.8 && dxI <= 3.6 && dyI >= -5.5 && dyI <= 1.7;
+            if (onSlash) bt = Math.max(bt, 0.78 + Math.abs(Math.sin(t * 4.5)) * 0.22);
+            else if (Math.hypot(dxI, dyI - 0.85) < 0.82 || (inFan && Math.abs(rad - 2.65) < 0.54) || (inFan && Math.abs(rad - 4.75) < 0.54)) target = Math.max(target, 0.32 + 0.16 * Math.sin(t * 3.1));
           } else if (emo === "online") {
-            const bx = Math.round(maxC * 0.76);
-            const bi = c === bx ? 0 : c === bx + 2 ? 1 : c === bx + 4 ? 2 : -1;
-            if (bi !== -1 && r >= maxR - 2 - (bi + 1) * 1.9 && r <= maxR - 2) target = Math.max(target, 0.55 + 0.45 * Math.max(0, Math.sin(t * 6.4 - bi)));
-          } else if (emo === "vpn") {
-            const sx = (c - maxC * 0.84) / 2.6, sy = (r - maxR * 0.48) / 3.2;
-            const half = sy < 0.1 ? 0.95 : Math.max(0.05, 0.95 * (1 - (sy - 0.1) / 0.98));
-            if (sy >= -0.9 && sy <= 1.05 && Math.abs(sx) <= half) {
-              if (Math.abs(sy + 0.9) < 0.28 || Math.abs(Math.abs(sx) - half) < 0.36) target = Math.max(target, 0.92);
-              else if (Math.hypot(sx, sy - 0.02) < 0.36) bt = Math.max(bt, 0.95);
-            }
+            const dxI = c - maxC * 0.8, dyI = r - maxR * 0.72, rad = Math.hypot(dxI, dyI);
+            const inFan = dyI <= 0.35 && Math.abs(dxI) <= -dyI * 1.25 + 1.1;
+            const wp = (t * 2.1) % 3.4;
+            if (Math.hypot(dxI, dyI - 0.85) < 0.82) target = Math.max(target, wp < 1.1 ? 1 : 0.72);
+            else if (inFan && Math.abs(rad - 2.65) < 0.54) target = Math.max(target, wp >= 0.7 && wp < 2.0 ? 1 : 0.52);
+            else if (inFan && Math.abs(rad - 4.75) < 0.54) bt = Math.max(bt, wp >= 1.5 && wp < 2.9 ? 1 : 0.42);
           }
 
           // Blush
@@ -1474,7 +1477,7 @@
             } else if (emo === "shy") {
               if (Math.abs(mdy - (Math.abs(Math.sin(mdx * Math.PI * 0.95)) * 0.36 - 0.12)) < 0.38 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.9);
             } else if (emo === "music") {
-              if (Math.abs(mdy) <= 0.28 + 0.78 * Math.abs(Math.sin(t * 9.5 + mdx * 3.8)) * (0.65 + beat * 0.45) * (1 - mdx * mdx * 0.4) && Math.abs(mdx) <= 1) target = Math.max(target, 0.95);
+              if (Math.abs(mdy) <= 0.24 + 0.82 * Math.abs(Math.sin(t * 9.5 + mdx * 3.6)) * (0.65 + beat * 0.48) * (1 - mdx * mdx * 0.36) && Math.abs(mdx) <= 1.02) bt = Math.max(bt, 0.95);
             } else if (["happy","excited","wink","love","online"].includes(emo)) {
               if (Math.abs(mdy - (0.36 - mdx * mdx * 0.76)) < 0.42 && Math.abs(mdx) <= 1) target = Math.max(target, 0.98);
             } else if (emo === "curious") {
@@ -1483,7 +1486,7 @@
               if (Math.abs(mdy - (-0.26 + mdx * mdx * 0.7)) < 0.38 && Math.abs(mdx) <= 0.95) target = Math.max(target, 0.9);
             } else if (emo === "sleepy") {
               if (Math.hypot((c - cxFace) / 1.05, (r - mouthY) / 0.7) < 1) target = Math.max(target, 0.65);
-            } else if (emo === "proud" || emo === "vpn") {
+            } else if (emo === "proud") {
               if (Math.abs(mdy - (0.26 - mdx * 0.32 - mdx * mdx * 0.3)) < 0.38 && mdx > -0.75 && mdx < 1.02) target = Math.max(target, 0.98);
             } else if (emo === "pout") {
               if (Math.abs(mdy - (-0.28 + mdx * mdx * 0.92)) < 0.38 && Math.abs(mdx) <= 0.82) target = Math.max(target, 0.96);

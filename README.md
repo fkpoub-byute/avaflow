@@ -42,7 +42,7 @@
 
 <div align="center">
   <img src="docs/media/avaflow-emotions.gif" alt="Ava Flow LED Dot-Matrix Moods & Full-Screen Eye Tracking" width="92%" />
-  <p><sub>Expressive 27×11 LED dot-matrix face with full-screen cursor gaze, live music beat reaction, VPN shield & 16+ moods</sub></p>
+  <p><sub>Expressive 27×11 LED dot-matrix face with full-screen cursor gaze, live music beat reaction, online/offline indicator & 21 moods</sub></p>
 </div>
 
 <div align="center">
@@ -76,7 +76,7 @@
 | **Ultra-Light Performance** | Zero periodic PowerShell spawns, cached in-memory settings, batched LED canvas rendering, and optional **Eco Mode** for minimal CPU & RAM footprint. |
 | **Flexible STT Engines** | Works with **Cloud STT**, **100% Offline Local Whisper** (`whisper.cpp` downloader with resume & SHA-256 check), or **any Custom OpenAI-compatible API**. |
 | **Security First** | API keys encrypted via **Windows DPAPI (`safeStorage`)**, sandboxed Electron renderer, strict audio-only upload validation, and closed-source licensing. |
-| **System-Aware Intelligence** | Auto-reacts to playing **Music**, **VPN connections**, **Online/Offline status**, fullscreen games/apps exclusion list, and customizable global hotkeys. |
+| **System-Aware Intelligence** | Auto-reacts to playing **Music**, **Online/Offline internet status**, fullscreen games/apps exclusion list, and customizable global hotkeys. |
 
 ### Download & Install (Windows)
 
@@ -122,7 +122,7 @@ Ava Flow is **proprietary software** (**All Rights Reserved**). Users may freely
 | **فوق‌العاده سبک و کم‌مصرف** | بدون پردازش‌های سنگین پس‌زمینه، رندر بهینه، حافظه‌ی کش برای تنظیمات و **حالت کم‌مصرف (Eco Mode)** برای حداقل استفاده از CPU و RAM. |
 | **پشتیبانی از موتورهای متنوع** | کارکرد با **سرویس ابری**، **مدل‌های کاملاً آفلاین Whisper** (همراه با قابلیت ادامه دانلود و بررسی سلامت فایل) یا **هر API دلخواه**. |
 | **امنیت و حریم خصوصی** | رمزنگاری کلیدهای API با **Windows DPAPI**، محدودیت فرمت و حجم فایل‌های صوتی، و امکان اجرای ۱۰۰٪ آفلاین روی سیستم خودتان. |
-| **واکنش هوشمند به سیستم** | تشخیص و انیمیشن زنده هنگام **پخش موسیقی**، اتصال **VPN**، **قطع/وصل اینترنت** و مخفی‌سازی هوشمند در بازی‌ها و برنامه‌های تمام‌صفحه. |
+| **واکنش هوشمند به سیستم** | تشخیص و انیمیشن زنده هنگام **پخش موسیقی**، **قطع/وصل اینترنت** و مخفی‌سازی هوشمند در بازی‌ها و برنامه‌های تمام‌صفحه. |
 
 ### دانلود و نصب روی ویندوز
 

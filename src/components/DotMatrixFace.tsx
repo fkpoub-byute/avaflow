@@ -275,8 +275,7 @@ export function DotMatrixFace({
         emo === "error" ||
         emo === "music" ||
         emo === "offline" ||
-        emo === "online" ||
-        emo === "vpn";
+        emo === "online";
 
       const gazeMoving =
         Math.abs(pointerRef.current.targetX - pointerRef.current.x) > 0.025 ||
@@ -360,10 +359,9 @@ export function DotMatrixFace({
       let activeHex = palette.primary;
       if (emo === "error") activeHex = "#FB7185";
       else if (emo === "love") activeHex = "#FB7185";
-      else if (emo === "music") activeHex = "#C084FC";
+      else if (emo === "music") activeHex = "#A78BFA";
       else if (emo === "offline") activeHex = "#F59E0B";
       else if (emo === "online") activeHex = "#34D399";
-      else if (emo === "vpn") activeHex = "#22D3EE";
       else if (emo === "starry" && colorId === "ice") activeHex = "#FDE047";
       else if (emo === "proud" && colorId === "ice") activeHex = "#FBBF24";
       else if (emo === "pout" && colorId === "ice") activeHex = "#FDA4AF";
@@ -372,11 +370,11 @@ export function DotMatrixFace({
       const [ar, ag, ab] = hexToRgb(activeHex);
       const [br, bg, bb] = hexToRgb(
         emo === "music"
-          ? "#34D399"
+          ? "#2DD4BF"
           : emo === "offline"
             ? "#FB7185"
-            : emo === "vpn"
-              ? "#67E8F9"
+            : emo === "online"
+              ? "#A7F3D0"
               : emo === "love" || emo === "shy" || emo === "pout" || emo === "silly"
                 ? "#FB7185"
                 : blushHex,
@@ -412,16 +410,18 @@ export function DotMatrixFace({
                             ? Math.abs(Math.sin(t * 6.0)) * -0.28
                             : 0;
 
-      // TRUE square dot-space metrics (shift face slightly left when corner status icon is shown)
-      const hasCornerBadge = emo === "offline" || emo === "online" || emo === "vpn";
+      // TRUE square dot-space metrics (shift face left when Wi-Fi badge is shown)
+      const hasCornerBadge = emo === "offline" || emo === "online";
       const maxCol = cols - 1;
       const maxRow = rows - 1;
-      const faceCenterX = hasCornerBadge ? maxCol * 0.4 : maxCol * 0.5;
+      const faceCenterX = hasCornerBadge ? maxCol * 0.31 : maxCol * 0.5;
       const eyeSpacing = hasCornerBadge
-        ? maxCol * 0.165
-        : dens === "bold"
-          ? maxCol * 0.225
-          : maxCol * 0.21;
+        ? maxCol * 0.138
+        : emo === "music"
+          ? maxCol * 0.185
+          : dens === "bold"
+            ? maxCol * 0.225
+            : maxCol * 0.21;
       const eyeYDot = (emo === "sleepy" ? maxRow * 0.37 : maxRow * 0.34) + bobDots;
       const eyeBaseR = Math.max(1.85, maxRow * 0.215);
       const mouthYDot = maxRow * 0.77 + bobDots * 0.65;
@@ -453,7 +453,8 @@ export function DotMatrixFace({
           emo === "proud" ||
           emo === "starry" ||
           emo === "pout" ||
-          emo === "silly");
+          emo === "silly" ||
+          emo === "online");
 
       // Batch dim background dots into ONE single path fill call (huge GPU/CPU win)
       ctx.beginPath();
@@ -594,16 +595,12 @@ export function DotMatrixFace({
               if (Math.abs(u) <= 1.02 && d < 0.34) {
                 target = Math.max(target, 0.68 + breath);
               }
-            } else if (emo === "proud" || emo === "vpn") {
-              // Confident cool half-lidded eyes (with subtle security shimmer on VPN)
+            } else if (emo === "proud") {
+              // Confident cool half-lidded eyes
               const flatTop = -0.26;
               const d = Math.hypot(u * 0.95, (v - 0.16) * 1.2);
               if (v >= flatTop && d <= 0.98) {
-                const vpnWave =
-                  emo === "vpn"
-                    ? 0.78 + 0.22 * Math.sin(t * 5.2 - eIdx * 0.8)
-                    : 1.0;
-                target = Math.max(target, (v < flatTop + 0.34 ? 1.0 : 0.88) * vpnWave);
+                target = Math.max(target, v < flatTop + 0.34 ? 1.0 : 0.88);
               }
             } else if (emo === "starry") {
               // Crisp twinkling 4-point diamond stars with long cross rays
@@ -693,90 +690,75 @@ export function DotMatrixFace({
             }
           }
 
-          // ===== MUSIC: GLOWING HEADPHONES + DANCING EQ BARS + FLOATING NOTE =====
+          // ===== MUSIC (REDESIGN): CURVED STUDIO HEADPHONES + DANCING SIDE EQ =====
           if (emo === "music") {
-            // Outer headphone ear-cups on left & right matrix borders
-            const inLeftCup = c <= 1 && r >= 2 && r <= rows - 4;
-            const inRightCup = c >= cols - 2 && r >= 2 && r <= rows - 4;
-            if (inLeftCup || inRightCup) {
-              const cupGlow = 0.68 + beatPulse * 0.34;
-              blushTarget = Math.max(blushTarget, cupGlow);
+            const isOuterLeft = c === 0 && r >= 3 && r <= rows - 3;
+            const isOuterRight = c === cols - 1 && r >= 3 && r <= rows - 3;
+            const isInnerLeft = c === 1 && r >= 4 && r <= rows - 4;
+            const isInnerRight = c === cols - 2 && r >= 4 && r <= rows - 4;
+            // Curved headband arc connecting both ear-cups smoothly across top edge
+            const onBandTop = r === 0 && c >= 3 && c <= cols - 4;
+            const onBandCorner =
+              (r === 1 && (c === 1 || c === 2 || c === cols - 3 || c === cols - 2)) ||
+              (r === 2 && (c === 0 || c === 1 || c === cols - 2 || c === cols - 1));
+            if (isOuterLeft || isOuterRight || isInnerLeft || isInnerRight) {
+              target = Math.max(target, 0.76 + beatPulse * 0.28);
+            } else if (onBandTop || onBandCorner) {
+              target = Math.max(target, 0.56 + beatPulse * 0.26);
             }
-            // Delicate headband arc along top row connecting ear-cups
-            if (r === 0 && c >= 2 && c <= cols - 3) {
-              const bandGlow = 0.42 + beatPulse * 0.3;
-              blushTarget = Math.max(blushTarget, bandGlow);
-            }
-            // Mini animated music beat bars hugging inner sides
-            const barSide = c === 3 ? 0 : c === cols - 4 ? 1 : -1;
-            if (barSide !== -1) {
-              const bH = 1.6 + Math.abs(Math.sin(t * 7.8 + barSide * 1.9)) * (rows * 0.36);
-              if (r >= rows - 2 - bH && r <= rows - 2) {
-                blushTarget = Math.max(blushTarget, 0.92);
+            // Symmetric dancing mint-cyan stereo EQ pillars inside the headphones
+            const eqSide = c === 3 ? 0 : c === cols - 4 ? 1 : -1;
+            if (eqSide !== -1) {
+              const barH = 1.6 + Math.abs(Math.sin(t * 8.2 + eqSide * 1.7)) * (rows * 0.44);
+              if (r >= rows - 2 - barH && r <= rows - 2) {
+                blushTarget = Math.max(blushTarget, 0.94);
               }
             }
           }
 
-          // ===== OFFLINE: PULSING SLASHED SIGNAL ICON (RIGHT SIDE) =====
+          // ===== OFFLINE (REDESIGN): CRISP SLASHED WI-FI EMBLEM (RIGHT SIDE) =====
           if (emo === "offline") {
-            const icx = maxCol * 0.84;
-            const icy = maxRow * 0.56;
+            const icx = maxCol * 0.8;
+            const icy = maxRow * 0.72;
             const dxI = c - icx;
             const dyI = r - icy;
             const rad = Math.hypot(dxI, dyI);
-            // Dot at bottom of Wi-Fi
-            const isBaseDot = Math.hypot(dxI, dyI - 2.1) < 0.78;
-            // Two broken arcs
-            const inArc1 = dyI < 0.9 && Math.abs(rad - 2.1) < 0.55 && Math.abs(dxI) < 2.2;
-            const inArc2 = dyI < 0.2 && Math.abs(rad - 3.6) < 0.52 && Math.abs(dxI) < 3.4;
-            // Diagonal amber/rose slash line
-            const onSlash = Math.abs(dxI + dyI - 0.1) < 0.62 && Math.abs(dxI) < 2.9 && Math.abs(dyI) < 2.9;
+            const inFan = dyI <= 0.35 && Math.abs(dxI) <= -dyI * 1.25 + 1.1;
+            const isBaseDot = Math.hypot(dxI, dyI - 0.85) < 0.82;
+            const isArc1 = inFan && Math.abs(rad - 2.65) < 0.54;
+            const isArc2 = inFan && Math.abs(rad - 4.75) < 0.54;
+            // Razor-sharp 1-dot coral-red diagonal slash cutting right across the Wi-Fi arcs
+            const onSlash =
+              Math.abs(dxI + dyI + 1.7) < 0.48 &&
+              dxI >= -3.8 &&
+              dxI <= 3.6 &&
+              dyI >= -5.5 &&
+              dyI <= 1.7;
             if (onSlash) {
-              blushTarget = Math.max(blushTarget, 0.72 + Math.abs(Math.sin(t * 4.4)) * 0.28);
-            } else if (isBaseDot || inArc1 || inArc2) {
-              target = Math.max(target, 0.28 + 0.18 * Math.sin(t * 3.0));
+              blushTarget = Math.max(blushTarget, 0.78 + Math.abs(Math.sin(t * 4.5)) * 0.22);
+            } else if (isBaseDot || isArc1 || isArc2) {
+              target = Math.max(target, 0.32 + 0.16 * Math.sin(t * 3.1));
             }
           }
 
-          // ===== ONLINE: ASCENDING 3-BAR SIGNAL WAVE (RIGHT SIDE) =====
+          // ===== ONLINE (REDESIGN): RIPPLING 3-TIER WI-FI EMBLEM (RIGHT SIDE) =====
           if (emo === "online") {
-            const baseX = Math.round(maxCol * 0.76);
-            const barIdx = c === baseX ? 0 : c === baseX + 2 ? 1 : c === baseX + 4 ? 2 : -1;
-            if (barIdx !== -1) {
-              const topRow = maxRow - 2 - (barIdx + 1) * 1.9;
-              if (r >= topRow && r <= maxRow - 2) {
-                const wave = 0.55 + 0.45 * Math.max(0, Math.sin(t * 6.4 - barIdx * 1.05));
-                target = Math.max(target, wave);
-              }
-            }
-          }
-
-          // ===== VPN: ANIMATED SECURITY SHIELD (RIGHT SIDE) =====
-          if (emo === "vpn") {
-            const scx = maxCol * 0.84;
-            const scy = maxRow * 0.48;
-            const sx = (c - scx) / 2.6;
-            const sy = (r - scy) / 3.2;
-            const inShield =
-              sy >= -0.9 &&
-              sy <= 1.05 &&
-              Math.abs(sx) <= (sy < 0.1 ? 0.95 : Math.max(0.05, 0.95 * (1 - (sy - 0.1) / 0.98)));
-            const isBorder =
-              inShield &&
-              (Math.abs(sy + 0.9) < 0.28 ||
-                Math.abs(
-                  Math.abs(sx) -
-                    (sy < 0.1 ? 0.95 : Math.max(0.05, 0.95 * (1 - (sy - 0.1) / 0.98))),
-                ) < 0.36);
-            const isCheck =
-              inShield &&
-              Math.hypot(sx, sy - 0.02) < 0.36;
-            const shimmerPos = ((t * 1.1) % 1.4) - 0.2;
-            const onShimmer = Math.abs((r / maxRow) - shimmerPos) < 0.16;
-            if (isBorder) {
-              target = Math.max(target, onShimmer ? 1.0 : 0.78);
-            } else if (isCheck) {
-              blushTarget = Math.max(blushTarget, 0.95);
+            const icx = maxCol * 0.8;
+            const icy = maxRow * 0.72;
+            const dxI = c - icx;
+            const dyI = r - icy;
+            const rad = Math.hypot(dxI, dyI);
+            const inFan = dyI <= 0.35 && Math.abs(dxI) <= -dyI * 1.25 + 1.1;
+            const isBaseDot = Math.hypot(dxI, dyI - 0.85) < 0.82;
+            const isArc1 = inFan && Math.abs(rad - 2.65) < 0.54;
+            const isArc2 = inFan && Math.abs(rad - 4.75) < 0.54;
+            const wavePhase = (t * 2.1) % 3.4;
+            if (isBaseDot) {
+              target = Math.max(target, wavePhase < 1.1 ? 1.0 : 0.72);
+            } else if (isArc1) {
+              target = Math.max(target, wavePhase >= 0.7 && wavePhase < 2.0 ? 1.0 : 0.52);
+            } else if (isArc2) {
+              blushTarget = Math.max(blushTarget, wavePhase >= 1.5 && wavePhase < 2.9 ? 1.0 : 0.42);
             }
           }
 
@@ -843,13 +825,13 @@ export function DotMatrixFace({
             } else if (emo === "music") {
               // Rhythmic stereo music visualizer mouth synced to beat!
               const barWave =
-                0.28 +
-                0.78 *
-                  Math.abs(Math.sin(t * 9.5 + mdx * 3.8)) *
-                  (0.65 + beatPulse * 0.45) *
-                  (1 - mdx * mdx * 0.4);
-              if (Math.abs(mdy) <= barWave && Math.abs(mdx) <= 1.0) {
-                target = Math.max(target, 0.88 + beatPulse * 0.12);
+                0.24 +
+                0.82 *
+                  Math.abs(Math.sin(t * 9.5 + mdx * 3.6)) *
+                  (0.65 + beatPulse * 0.48) *
+                  (1 - mdx * mdx * 0.36);
+              if (Math.abs(mdy) <= barWave && Math.abs(mdx) <= 1.02) {
+                blushTarget = Math.max(blushTarget, 0.9 + beatPulse * 0.1);
               }
             } else if (emo === "happy" || emo === "excited" || emo === "wink" || emo === "love" || emo === "online") {
               // Clean smiling '◡' arc
@@ -873,7 +855,7 @@ export function DotMatrixFace({
               // Tiny peaceful breathing oval
               const d = Math.hypot((c - faceCenterX) / 1.05, (r - mouthYDot) / (0.65 + Math.sin(t * 1.5) * 0.2));
               if (d < 1.0) target = Math.max(target, 0.62);
-            } else if (emo === "proud" || emo === "vpn") {
+            } else if (emo === "proud") {
               // Charming confident side smirk
               const smirkY = 0.26 - mdx * 0.32 - mdx * mdx * 0.3;
               if (Math.abs(mdy - smirkY) < 0.38 && mdx > -0.75 && mdx < 1.02) {

@@ -112,6 +112,7 @@ export interface AvaFlowDesktopBridge {
   setGazeEnabled?: (enabled: boolean) => void;
   setLiveWatchConfig?: (cfg: { detectMusic?: boolean; detectNetworkVpn?: boolean }) => void;
   onCursorGaze?: (cb: (gaze: { x: number; y: number }) => void) => () => void;
+  onCursorOutside?: (cb: (outside: boolean) => void) => () => void;
   onTopEdgeHover?: (cb: () => void) => () => void;
   onShowIsland?: (cb: () => void) => () => void;
   copyText?: (text: string) => Promise<{ ok: boolean; error?: string }>;

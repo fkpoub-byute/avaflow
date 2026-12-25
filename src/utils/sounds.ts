@@ -31,7 +31,7 @@ function ensureAudioGraph(): {
     masterBus.connect(comp);
     comp.connect(audioCtx.destination);
 
-    // Subtle stereo-like feedback echo tail for lush glass/heart/VPN/music chimes
+    // Subtle stereo-like feedback echo tail for lush glass/heart/music chimes
     delayBus = audioCtx.createGain();
     delayBus.gain.value = 0.24;
     const delayL = audioCtx.createDelay(0.5);
@@ -536,15 +536,6 @@ export function playEmotionSound(emotion: FaceEmotion, settings: SoundSettings, 
       playTone({ freq: 440, endFreq: 554.37, dur: 0.14, vol: 0.046, reverb: 0.38 }, pack, volume);
       playTone({ freq: 554.37, endFreq: 659.25, dur: 0.16, delay: 0.08, vol: 0.048, reverb: 0.42 }, pack, volume);
       playTone({ freq: 880, endFreq: 1318.5, dur: 0.34, delay: 0.155, harmonicMul: 2, vol: 0.046, reverb: 0.62 }, pack, volume);
-      break;
-
-    case "vpn":
-      // Secure encrypted tunnel latch: low protective whoosh + crisp metallic lock click + cyan fifth chime
-      playNoise({ dur: 0.19, freq: 380, endFreq: 2200, q: 1.8, vol: 0.034, filterType: "bandpass", reverb: 0.32 }, pack, volume);
-      playTone({ freq: 140, endFreq: 88, dur: 0.22, type: "sine", vol: 0.06, harmonicLevel: 0.12, reverb: 0.18 }, pack, volume);
-      playNoise({ dur: 0.022, freq: 4600, endFreq: 2100, q: 5.0, delay: 0.13, vol: 0.032, reverb: 0.12 }, pack, volume);
-      playTone({ freq: 392, dur: 0.34, delay: 0.135, vol: 0.046, sub: true, harmonicMul: 1.5, reverb: 0.5 }, pack, volume);
-      playTone({ freq: 587.33, endFreq: 783.99, dur: 0.38, delay: 0.18, vol: 0.044, harmonicMul: 2, reverb: 0.58 }, pack, volume);
       break;
   }
 }

@@ -62,10 +62,9 @@ const LIVE_STATE_DEMOS: Array<{
   icon: typeof Headphones;
   accent: string;
 }> = [
-  { id: "music", label: "پخش موسیقی", desc: "هدفون + اکولایزر", icon: Headphones, accent: "#C084FC" },
-  { id: "offline", label: "قطع اینترنت", desc: "هشدار وای‌فای خط‌دار", icon: WifiOff, accent: "#F59E0B" },
-  { id: "online", label: "وصل اینترنت", desc: "موج سیگنال سبز", icon: Wifi, accent: "#34D399" },
-  { id: "vpn", label: "اتصال VPN", desc: "سپر امنیتی آبی", icon: ShieldCheck, accent: "#22D3EE" },
+  { id: "music", label: "پخش موسیقی", desc: "هدفون + اکولایزر", icon: Headphones, accent: "#A78BFA" },
+  { id: "offline", label: "قطع اینترنت", desc: "وای‌فای خط‌دار هشدار", icon: WifiOff, accent: "#F59E0B" },
+  { id: "online", label: "وصل اینترنت", desc: "موج وای‌فای سبز", icon: Wifi, accent: "#34D399" },
   { id: "idle", label: "حالت آرام", desc: "استراحت پیش‌فرض", icon: Smile, accent: "#94A3B8" },
 ];
 
@@ -141,7 +140,7 @@ export function LandingSection({
 
             <p className={`text-base sm:text-lg leading-relaxed max-w-xl ${textSecondary}`}>
               صحبت کنید تا متن فارسی و انگلیسی مستقیماً در Word، تلگرام یا هر برنامه باز دیگر تایپ شود؛
-              همراه مدل‌های آفلاین لوکال، ۲۲ حالت چهره و افکت صوتی اختصاصی، و واکنش زنده به موسیقی، اینترنت و VPN.
+              همراه مدل‌های آفلاین لوکال، ۲۱ حالت چهره زنده و افکت صوتی اختصاصی، و واکنش هوشمند به موسیقی و اینترنت.
             </p>
 
             {/* Primary Actions */}
@@ -270,7 +269,7 @@ export function LandingSection({
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="space-y-1">
               <h2 className={`text-xl sm:text-2xl font-semibold tracking-tight ${textPrimary}`}>
-                واکنش زنده به موسیقی، اینترنت و VPN
+                واکنش زنده به موسیقی و اینترنت
               </h2>
               <p className={`text-sm ${textSecondary}`}>
                 روی هر حالت کلیک کنید تا انیمیشن اختصاصی در داینامیک آیسلند بالای صفحه و صدای چندلایه آن اجرا شود.

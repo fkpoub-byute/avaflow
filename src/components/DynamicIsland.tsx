@@ -198,7 +198,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
     appearance.scale === "compact" ? 0.92 : appearance.scale === "large" ? 1.12 : 1;
 
   const isRetractable =
-    appearance.autoHideTop &&
+    (appearance.autoHideTop || (isDesktopOverlay && !pinned)) &&
     !expanded &&
     !pinned &&
     !isRecording &&
@@ -206,6 +206,8 @@ export function DynamicIsland(props: DynamicIslandProps) {
     !showQuickResult &&
     !(props.focusRunning && props.focusRemainingSec > 0);
   const isTucked = isRetractable && !revealed && !peeking;
+  const cursorInsideRef = useRef(false);
+  const autoCollapseTimerRef = useRef<number | null>(null);
 
   // Build quick Ctrl+K command palette items
   const commandItems = useMemo<CommandItem[]>(() => {
@@ -364,10 +366,15 @@ export function DynamicIsland(props: DynamicIslandProps) {
       window.clearTimeout(openTimerRef.current);
       openTimerRef.current = null;
     }
+    if (autoCollapseTimerRef.current) {
+      window.clearTimeout(autoCollapseTimerRef.current);
+      autoCollapseTimerRef.current = null;
+    }
   };
 
   const forceReleaseHover = () => {
     clearTimers();
+    cursorInsideRef.current = false;
     setDwellActive(false);
     setHovered(false);
     setRevealed(false);
@@ -494,31 +501,94 @@ export function DynamicIsland(props: DynamicIslandProps) {
     };
   }, [hovered, revealed, draggingTop, dwellActive, expanded, isTucked, isRetractable, appearance.hoverCloseDelayMs]);
 
-  // Listen to native Windows top-edge hover & tray restore events from Electron main process
+  // Listen to native Windows top-edge hover, cursor-outside, & tray restore events from Electron main process
   useEffect(() => {
     const bridge = window.avaflowDesktop;
     if (!bridge) return;
     const revealNow = () => {
-      if (leaveTimerRef.current) {
-        window.clearTimeout(leaveTimerRef.current);
-        leaveTimerRef.current = null;
-      }
-      if (openTimerRef.current) {
-        window.clearTimeout(openTimerRef.current);
-        openTimerRef.current = null;
-      }
+      clearTimers();
       setDwellActive(false);
       setRevealed(true);
       setHovered(true);
       onHoverChangeRef.current(true);
     };
+    const handleCursorOutside = (outside: boolean) => {
+      cursorInsideRef.current = !outside;
+      if (outside) {
+        onHoverChangeRef.current(false);
+      }
+    };
     const offHover = bridge.onTopEdgeHover?.(revealNow);
     const offShow = bridge.onShowIsland?.(revealNow);
+    const offOutside = bridge.onCursorOutside?.(handleCursorOutside);
     return () => {
       offHover?.();
       offShow?.();
+      offOutside?.();
     };
   }, []);
+
+  // Auto-collapse expanded panel & tuck back up when unpinned and cursor is not hovering (never gets stuck open!)
+  useEffect(() => {
+    if (autoCollapseTimerRef.current) {
+      window.clearTimeout(autoCollapseTimerRef.current);
+      autoCollapseTimerRef.current = null;
+    }
+    const shouldAutoCollapse =
+      !pinned &&
+      (appearance.autoHideTop || isDesktopOverlay) &&
+      !isRecording &&
+      !isProcessing &&
+      !draggingTop &&
+      !props.paletteOpen;
+
+    if (!shouldAutoCollapse) return;
+
+    const isFocusedInput = () => {
+      const tag = document.activeElement?.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
+
+    const delayMs = Math.max(800, appearance.hoverCloseDelayMs ?? 2600);
+
+    // If panel is expanded or revealed and user isn't hovering over it, collapse & tuck cleanly
+    if (!hovered && !cursorInsideRef.current && (expanded || revealed || !isTucked)) {
+      if (expanded && isFocusedInput()) return;
+      autoCollapseTimerRef.current = window.setTimeout(() => {
+        autoCollapseTimerRef.current = null;
+        if (cursorInsideRef.current) return;
+        if (expanded && isFocusedInput()) return;
+        if (expanded) {
+          onSetExpanded(false);
+        }
+        setHovered(false);
+        setRevealed(false);
+        setDwellActive(false);
+        onHoverChangeRef.current(false);
+      }, delayMs);
+    }
+
+    return () => {
+      if (autoCollapseTimerRef.current) {
+        window.clearTimeout(autoCollapseTimerRef.current);
+        autoCollapseTimerRef.current = null;
+      }
+    };
+  }, [
+    pinned,
+    appearance.autoHideTop,
+    appearance.hoverCloseDelayMs,
+    isDesktopOverlay,
+    isRecording,
+    isProcessing,
+    draggingTop,
+    props.paletteOpen,
+    hovered,
+    expanded,
+    revealed,
+    isTucked,
+    onSetExpanded,
+  ]);
 
   // Live compact Persian clock rendered only while expanded (zero idle wakeups)
   useEffect(() => {
@@ -540,14 +610,12 @@ export function DynamicIsland(props: DynamicIslandProps) {
   }, [expanded]);
 
   const handleMouseEnter = () => {
-    if (leaveTimerRef.current) {
-      window.clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
+    cursorInsideRef.current = true;
+    clearTimers();
     setHovered(true);
     onHoverChangeRef.current(true);
 
-    if (appearance.autoHideTop && !revealed && !expanded) {
+    if ((appearance.autoHideTop || (isDesktopOverlay && !pinned)) && !revealed && !expanded) {
       const delay = Math.max(0, appearance.hoverOpenDelayMs ?? 350);
       if (delay === 0) {
         setRevealed(true);
@@ -564,6 +632,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
   };
 
   const handleMouseLeave = () => {
+    cursorInsideRef.current = false;
     setDwellActive(false);
     if (openTimerRef.current) {
       window.clearTimeout(openTimerRef.current);

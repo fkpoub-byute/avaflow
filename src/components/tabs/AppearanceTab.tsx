@@ -277,11 +277,11 @@ export function AppearanceTab({
         })}
       </div>
 
-      {/* Live 18-emotion tester with distinct sound signatures */}
+      {/* Live emotion tester with distinct sound signatures */}
       <div className="space-y-2 pb-3.5 border-b border-white/[0.08]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-zinc-100">حالات چهره و افکت صوتی اختصاصی هر احساس</span>
-          <span className="text-[11px] text-zinc-400">کلیک کنید تا چهره و صدای مخصوصش پخش شود (۱۸ حالت)</span>
+          <span className="text-[11px] text-zinc-400">کلیک کنید تا چهره و صدای مخصوصش پخش شود ({EMOTION_LABELS.length} حالت)</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {EMOTION_LABELS.map((item) => {

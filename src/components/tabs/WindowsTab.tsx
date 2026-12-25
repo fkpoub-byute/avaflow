@@ -800,10 +800,10 @@ export function WindowsTab({
         </div>
       </div>
 
-      {/* 5. Live System State Animations (Music, Internet, VPN) */}
+      {/* 5. Live System State Animations (Music & Internet) */}
       <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-2.5">
         <div className="text-xs font-semibold text-zinc-100">
-          واکنش زنده به وضعیت سیستم (موسیقی، اینترنت و VPN)
+          واکنش زنده به وضعیت سیستم (موسیقی و اینترنت)
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
@@ -833,25 +833,25 @@ export function WindowsTab({
               onAppearanceChange({ detectNetworkVpn: next });
               onNotify?.(
                 next
-                  ? "هشدار قطع/وصل اینترنت و اتصال VPN فعال شد"
-                  : "هشدار وضعیت اینترنت و VPN غیرفعال شد",
+                  ? "هشدار قطع و وصل اینترنت فعال شد"
+                  : "هشدار قطع و وصل اینترنت غیرفعال شد",
               );
             }}
             className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] border transition-colors cursor-pointer ${
               detectNetworkVpn
-                ? "bg-cyan-500/18 border-cyan-400/35 text-cyan-100"
+                ? "bg-emerald-500/18 border-emerald-400/35 text-emerald-100"
                 : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
             }`}
           >
             <span className="flex items-center gap-2 min-w-0 truncate">
               <Wifi className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">واکنش به قطع/وصل اینترنت و VPN</span>
+              <span className="truncate">واکنش به قطع و وصل اینترنت</span>
             </span>
             <span className="font-mono text-[10px] shrink-0">{detectNetworkVpn ? "روشن" : "خاموش"}</span>
           </button>
         </div>
         <div className="text-[10.5px] text-zinc-500 leading-relaxed">
-          در نسخه ویندوز (.EXE) پخش رسانه از WinRT و اتصال VPN از آداپتورهای شبکه (WireGuard، OpenVPN، Clash، V2Ray، WARP و...) به‌صورت زنده شناسایی می‌شود.
+          در نسخه ویندوز (.EXE) پخش موسیقی از WinRT و قطع یا وصل شدن اینترنت به‌صورت زنده شناسایی می‌شود.
         </div>
       </div>
 
