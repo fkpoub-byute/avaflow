@@ -75,6 +75,13 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
   setWindowMode: (cfg) => ipcRenderer.send("overlay:set-window-mode", cfg || {}),
   setPinned: (pinned) => ipcRenderer.send("overlay:set-pinned", Boolean(pinned)),
   setFocusable: () => {},
+  setGazeEnabled: (enabled) => ipcRenderer.send("overlay:set-gaze-enabled", Boolean(enabled)),
+  setLiveWatchConfig: (cfg) => ipcRenderer.send("live:set-config", cfg || {}),
+  onCursorGaze: (cb) => {
+    const listener = (_event, gaze) => cb(gaze);
+    ipcRenderer.on("overlay:cursor-gaze", listener);
+    return () => ipcRenderer.removeListener("overlay:cursor-gaze", listener);
+  },
   onTopEdgeHover: (cb) => {
     const listener = () => cb();
     ipcRenderer.on("overlay:top-edge-hover", listener);
@@ -249,15 +256,17 @@ function logEvent(level, message) {
 app.commandLine.appendSwitch("disable-background-networking");
 app.commandLine.appendSwitch("disable-component-update");
 app.commandLine.appendSwitch("disable-default-apps");
-app.commandLine.appendSwitch("enable-gpu-rasterization");
 
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 
+let settingsCache = null;
+
 function readSettings() {
+  if (settingsCache) return settingsCache;
   try {
-    return JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"));
+    settingsCache = JSON.parse(fs.readFileSync(SETTINGS_PATH, "utf8"));
   } catch {
-    return {
+    settingsCache = {
       installDir: CONFIG_DIR,
       whisperBin: "",
       ffmpegBin: "",
@@ -268,10 +277,12 @@ function readSettings() {
       maxBandwidthKBps: 0,
     };
   }
+  return settingsCache;
 }
 
 function writeSettings(patch) {
   const next = { ...readSettings(), ...patch };
+  settingsCache = next;
   fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), "utf8");
   return next;
 }
@@ -1765,7 +1776,7 @@ function createOverlayWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
       spellcheck: false,
     },
   });
@@ -1808,10 +1819,17 @@ function createOverlayWindow() {
 }
 
 let currentPinned = true;
+let gazeEnabled = true;
+let liveDetectMusic = true;
+let liveDetectVpn = true;
 let overlayWatchdogTimer = null;
+let gazeTimer = null;
 let lastTopEdgeEmitMs = 0;
 let lastZOrderKickMs = 0;
-let lastTrackFgMs = 0;
+let lastCursorX = -9999;
+let lastCursorY = -9999;
+let lastGazeX = 99;
+let lastGazeY = 99;
 
 function stopIgnoreMouseWatchdog() {
   // No-op: click-through overlay watchdogs are replaced by tight native window bounds.
@@ -1821,6 +1839,10 @@ function stopOverlayWatchdog() {
   if (overlayWatchdogTimer) {
     clearInterval(overlayWatchdogTimer);
     overlayWatchdogTimer = null;
+  }
+  if (gazeTimer) {
+    clearInterval(gazeTimer);
+    gazeTimer = null;
   }
 }
 
@@ -1839,8 +1861,71 @@ function revealOverlayNow(sendShowEvent) {
   }
 }
 
+function startGazeAndHandleTimer() {
+  if (gazeTimer) return;
+  // Ultra-lightweight native Win32 GetCursorPos (~0.002ms, zero process spawns, zero IPC when idle!)
+  gazeTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) return;
+    const mode = lastWindowModeCfg.mode;
+    if (mode !== "tucked" && (!gazeEnabled || mode === "onboarding")) return;
+
+    let pt;
+    let b;
+    try {
+      pt = screen.getCursorScreenPoint();
+      b = mainWindow.getBounds();
+    } catch {
+      return;
+    }
+
+    if (mode === "tucked") {
+      const now = Date.now();
+      const insideHandle =
+        pt.x >= b.x - 10 &&
+        pt.x <= b.x + b.width + 10 &&
+        pt.y >= b.y - 6 &&
+        pt.y <= b.y + b.height + 10;
+      if (insideHandle && now - lastTopEdgeEmitMs > 300) {
+        lastTopEdgeEmitMs = now;
+        try { mainWindow.webContents.send("overlay:top-edge-hover"); } catch {}
+      }
+      return;
+    }
+
+    // Skip immediately when mouse hasn't moved
+    if (Math.abs(pt.x - lastCursorX) < 2 && Math.abs(pt.y - lastCursorY) < 2) return;
+    lastCursorX = pt.x;
+    lastCursorY = pt.y;
+
+    let wa;
+    try {
+      wa = screen.getDisplayNearestPoint({ x: b.x + Math.round(b.width / 2), y: b.y + Math.round(b.height / 2) }).workArea;
+    } catch {
+      wa = { width: 1280, height: 720 };
+    }
+    const cx = b.x + b.width * 0.5;
+    const cy = b.y + b.height * 0.5;
+    const normX = Math.max(-1, Math.min(1, (pt.x - cx) / Math.max(wa.width * 0.28, 240)));
+    const normY = Math.max(-1, Math.min(1, (pt.y - cy) / Math.max(wa.height * 0.34, 220)));
+
+    if (Math.abs(normX - lastGazeX) > 0.015 || Math.abs(normY - lastGazeY) > 0.015) {
+      lastGazeX = normX;
+      lastGazeY = normY;
+      try {
+        mainWindow.webContents.send("overlay:cursor-gaze", {
+          x: Math.round(normX * 1000) / 1000,
+          y: Math.round(normY * 1000) / 1000,
+        });
+      } catch {}
+    }
+  }, 50);
+}
+
 function startOverlayWatchdog() {
+  startGazeAndHandleTimer();
   if (overlayWatchdogTimer) return;
+  // Calm 1.6s background housekeeping watchdog (uses cached settings — zero disk I/O!)
   overlayWatchdogTimer = setInterval(() => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       stopOverlayWatchdog();
@@ -1850,16 +1935,15 @@ function startOverlayWatchdog() {
     const hiddenByRule = Boolean(s.manualPaused) || Boolean(currentHiddenByApp) || Boolean(currentHiddenByFullscreen);
     const now = Date.now();
 
-    // 1) Continuously remember the active external window (so clicking Mic still restores Chrome URL bar / Word / Notepad!)
-    if (process.platform === "win32" && win32WorkerReady && now - lastTrackFgMs > 900) {
-      lastTrackFgMs = now;
+    // 1) Track active external window so clicking Mic restores Chrome URL bar / Word / Notepad
+    if (process.platform === "win32" && win32WorkerReady && !mainWindow.isFocused()) {
       rememberForegroundWindowWin32().catch(() => {});
     }
 
     if (hiddenByRule) return;
 
-    // 2) Gently maintain top-most status when not actively focused (never interrupts touch/drag/typing!)
-    if (now - lastZOrderKickMs > 4000 && !mainWindow.isFocused()) {
+    // 2) Gently maintain top-most status when not actively focused
+    if (now - lastZOrderKickMs > 5000 && !mainWindow.isFocused()) {
       lastZOrderKickMs = now;
       try {
         if (!mainWindow.isVisible()) mainWindow.showInactive();
@@ -1868,26 +1952,7 @@ function startOverlayWatchdog() {
         // ignore
       }
     }
-
-    // 3) ONLY when tucked, reveal if cursor enters the tiny tucked handle window (never locks the rest of the screen!)
-    if (lastWindowModeCfg.mode === "tucked") {
-      try {
-        const pt = screen.getCursorScreenPoint();
-        const b = mainWindow.getBounds();
-        const insideHandle =
-          pt.x >= b.x - 10 &&
-          pt.x <= b.x + b.width + 10 &&
-          pt.y >= b.y - 6 &&
-          pt.y <= b.y + b.height + 10;
-        if (insideHandle && now - lastTopEdgeEmitMs > 300) {
-          lastTopEdgeEmitMs = now;
-          mainWindow.webContents.send("overlay:top-edge-hover");
-        }
-      } catch {
-        // ignore transient display query errors
-      }
-    }
-  }, 180);
+  }, 1600);
 }
 
 function applyIgnoreMouse() {
@@ -2118,6 +2183,19 @@ function registerIpcHandlers() {
 
   ipcMain.on("overlay:set-focusable", () => {
     // No-op: window stays normally focusable for reliable Windows mouse & touch input.
+  });
+
+  ipcMain.on("overlay:set-gaze-enabled", (_event, enabled) => {
+    gazeEnabled = Boolean(enabled);
+    if (!gazeEnabled) {
+      lastGazeX = 99;
+      lastGazeY = 99;
+    }
+  });
+
+  ipcMain.on("live:set-config", (_event, cfg) => {
+    if (typeof cfg?.detectMusic === "boolean") liveDetectMusic = cfg.detectMusic;
+    if (typeof cfg?.detectNetworkVpn === "boolean") liveDetectVpn = cfg.detectNetworkVpn;
   });
 
   ipcMain.handle("system:copy-text", async (_event, text) => {
@@ -2717,7 +2795,12 @@ function buildWin32WorkerScript() {
     "  [StructLayout(LayoutKind.Sequential)] public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL; public ushort wParamH; }",
     "  [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }",
     "  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }",
+    "  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }",
     "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool GetWindowRect(IntPtr h, out RECT r);",
+    "  [DllImport(\\"user32.dll\\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool BringWindowToTop(IntPtr hWnd);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool IsWindow(IntPtr hWnd);",
@@ -2798,6 +2881,18 @@ function buildWin32WorkerScript() {
     "      if (att2) AttachThreadInput(myTid, tgtTid, false);",
     "    }",
     "  }",
+    "  public static bool IsFullscreen(int ownPid) {",
+    "    IntPtr h = GetForegroundWindow();",
+    "    if (h == IntPtr.Zero) return false;",
+    "    uint pid = 0; GetWindowThreadProcessId(h, out pid);",
+    "    if (pid == ownPid) return false;",
+    "    if (IsShellClass(GetCls(h))) return false;",
+    "    RECT r; if (!GetWindowRect(h, out r)) return false;",
+    "    IntPtr mon = MonitorFromWindow(h, 2);",
+    "    MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));",
+    "    if (!GetMonitorInfo(mon, ref mi)) return false;",
+    "    return r.Left <= mi.rcMonitor.Left + 2 && r.Top <= mi.rcMonitor.Top + 2 && r.Right >= mi.rcMonitor.Right - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2;",
+    "  }",
     "  public static string Remember(int ownPid) {",
     "    IntPtr h = GetForegroundWindow();",
     "    if (h == IntPtr.Zero) return \\"0|0||\\";",
@@ -2868,6 +2963,38 @@ function buildWin32WorkerScript() {
     "}",
     "'@",
     "Write-Output 'READY'",
+    "$script:mediaState = 'uninit'",
+    "$script:asTaskGeneric = $null",
+    "$script:mediaMgr = $null",
+    "function AvaAwait($WinRtTask, $ResultType) {",
+    "  $asTask = $script:asTaskGeneric.MakeGenericMethod($ResultType)",
+    "  $netTask = $asTask.Invoke($null, @($WinRtTask))",
+    "  $netTask.Wait(1200) | Out-Null",
+    "  return $netTask.Result",
+    "}",
+    "function QueryMediaCached() {",
+    "  if ($script:mediaState -eq 'fail') { return '{}' }",
+    "  try {",
+    "    if ($script:mediaState -eq 'uninit') {",
+    "      Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null",
+    "      $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]",
+    "      $script:asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]",
+    "      $script:mediaMgr = AvaAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])",
+    "      $script:mediaState = if ($script:mediaMgr) { 'ok' } else { 'fail' }",
+    "    }",
+    "    if (-not $script:mediaMgr) { return '{}' }",
+    "    $session = $script:mediaMgr.GetCurrentSession()",
+    "    if (-not $session) { return '{}' }",
+    "    $info = $session.GetPlaybackInfo()",
+    "    $playing = ($info -and $info.PlaybackStatus.ToString() -eq 'Playing')",
+    "    $title = ''; $artist = ''; $src = ''",
+    "    if ($playing) {",
+    "      try { $props = AvaAwait ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); if ($props) { $title = [string]$props.Title; $artist = [string]$props.Artist } } catch {}",
+    "      try { $src = [string]$session.SourceAppUserModelId } catch {}",
+    "    }",
+    "    return (@{ playing = [bool]$playing; title = $title; artist = $artist; sourceApp = $src } | ConvertTo-Json -Compress)",
+    "  } catch { $script:mediaState = 'fail'; return '{}' }",
+    "}",
     "while ($true) {",
     "  $line = [Console]::In.ReadLine()",
     "  if ($null -eq $line) { break }",
@@ -2878,12 +3005,16 @@ function buildWin32WorkerScript() {
     "    $op = [string]$req.op",
     "    if ($op -eq 'remember') {",
     "      $out = [AvaInjector]::Remember([int]$req.ownPid)",
-    "      $res = @{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress",
-    "      Write-Output $res",
+    "      Write-Output (@{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress)",
+    "    } elseif ($op -eq 'isfullscreen') {",
+    "      $out = if ([AvaInjector]::IsFullscreen([int]$req.ownPid)) { '1' } else { '0' }",
+    "      Write-Output (@{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress)",
+    "    } elseif ($op -eq 'media') {",
+    "      $out = QueryMediaCached",
+    "      Write-Output (@{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress)",
     "    } elseif ($op -eq 'inject') {",
     "      $out = [AvaInjector]::Inject([long]$req.hwnd, [int]$req.ownPid, [string]$req.mode, [string]$req.textB64)",
-    "      $res = @{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress",
-    "      Write-Output $res",
+    "      Write-Output (@{ id = $id; ok = $true; raw = $out } | ConvertTo-Json -Compress)",
     "    } elseif ($op -eq 'ping') {",
     "      Write-Output (@{ id = $id; ok = $true; raw = 'PONG' } | ConvertTo-Json -Compress)",
     "    }",
@@ -3247,51 +3378,14 @@ function listAllRunningProcessNames() {
   });
 }
 
-function checkIsForegroundFullscreenWin32() {
-  return new Promise((resolve) => {
-    if (process.platform !== "win32") return resolve(false);
-    const ps = [
-      "Add-Type -TypeDefinition @'",
-      "using System;",
-      "using System.Text;",
-      "using System.Runtime.InteropServices;",
-      "public class AvaFs {",
-      "  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }",
-      "  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }",
-      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
-      "  [DllImport(\\"user32.dll\\")] public static extern bool GetWindowRect(IntPtr h, out RECT r);",
-      "  [DllImport(\\"user32.dll\\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);",
-      "  [DllImport(\\"user32.dll\\")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);",
-      "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);",
-      "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int n);",
-      "  public static bool IsFs(int ownPid) {",
-      "    IntPtr h = GetForegroundWindow();",
-      "    if (h == IntPtr.Zero) return false;",
-      "    uint pid = 0; GetWindowThreadProcessId(h, out pid);",
-      "    if (pid == ownPid) return false;",
-      "    StringBuilder cls = new StringBuilder(128); GetClassName(h, cls, 128);",
-      "    string c = cls.ToString();",
-      "    if (c == \\"Progman\\" || c == \\"WorkerW\\" || c == \\"Shell_TrayWnd\\" || c == \\"Shell_SecondaryTrayWnd\\") return false;",
-      "    RECT r; if (!GetWindowRect(h, out r)) return false;",
-      "    IntPtr mon = MonitorFromWindow(h, 2);",
-      "    MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));",
-      "    if (!GetMonitorInfo(mon, ref mi)) return false;",
-      "    return r.Left <= mi.rcMonitor.Left + 2 && r.Top <= mi.rcMonitor.Top + 2 && r.Right >= mi.rcMonitor.Right - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2;",
-      "  }",
-      "}",
-      "'@",
-      "if ([AvaFs]::IsFs(" + process.pid + ")) { Write-Output '1' } else { Write-Output '0' }",
-    ].join("\\n");
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
-      { timeout: 3000, windowsHide: true },
-      (err, stdout) => {
-        if (err) return resolve(false);
-        resolve(String(stdout || "").trim() === "1");
-      },
-    );
-  });
+async function checkIsForegroundFullscreenWin32() {
+  if (process.platform !== "win32" || !win32WorkerReady) return false;
+  try {
+    const resp = await sendWin32Command({ op: "isfullscreen", ownPid: process.pid }, 1500);
+    return Boolean(resp && resp.ok && String(resp.raw || "").trim() === "1");
+  } catch {
+    return false;
+  }
 }
 
 function notifyRulesStatus() {
@@ -3353,7 +3447,7 @@ function startOrStopRulesWatcher() {
   if (hasRules && !rulesWatchTimer) {
     rulesWatchTimer = setInterval(() => {
       checkRulesOnce().catch(() => {});
-    }, 2500);
+    }, 5000);
   } else if (!hasRules && rulesWatchTimer) {
     clearInterval(rulesWatchTimer);
     rulesWatchTimer = null;
@@ -3385,71 +3479,42 @@ function detectVpnNetworkStatus() {
   return { vpnConnected: false, vpnAdapter: "" };
 }
 
-function queryMediaStatusWin32() {
-  return new Promise((resolve) => {
-    if (process.platform !== "win32") {
-      return resolve({ playing: false, title: "", artist: "", sourceApp: "" });
+async function queryMediaStatusWin32() {
+  if (process.platform !== "win32" || !win32WorkerReady) {
+    return { playing: false, title: "", artist: "", sourceApp: "" };
+  }
+  try {
+    const resp = await sendWin32Command({ op: "media" }, 3000);
+    if (!resp || !resp.ok || !resp.raw) {
+      return { playing: false, title: "", artist: "", sourceApp: "" };
     }
-    const ps = [
-      "try {",
-      "  Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null",
-      "  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]",
-      "  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]",
-      "  Function Await($WinRtTask, $ResultType) {",
-      "    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)",
-      "    $netTask = $asTask.Invoke($null, @($WinRtTask))",
-      "    $netTask.Wait(1800) | Out-Null",
-      "    return $netTask.Result",
-      "  }",
-      "  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])",
-      "  if (-not $mgr) { Write-Output '{}'; exit }",
-      "  $session = $mgr.GetCurrentSession()",
-      "  if (-not $session) { Write-Output '{}'; exit }",
-      "  $info = $session.GetPlaybackInfo()",
-      "  $playing = ($info -and $info.PlaybackStatus.ToString() -eq 'Playing')",
-      "  $title = ''; $artist = ''; $src = ''",
-      "  if ($playing) {",
-      "    try { $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); if ($props) { $title = [string]$props.Title; $artist = [string]$props.Artist } } catch {}",
-      "    try { $src = [string]$session.SourceAppUserModelId } catch {}",
-      "  }",
-      "  @{ playing = [bool]$playing; title = $title; artist = $artist; sourceApp = $src } | ConvertTo-Json -Compress",
-      "} catch { Write-Output '{}' }",
-    ].join("\\n");
-    execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
-      { timeout: 3200, windowsHide: true },
-      (err, stdout) => {
-        if (err || !stdout) return resolve({ playing: false, title: "", artist: "", sourceApp: "" });
-        try {
-          const line = String(stdout).trim().split(/\\r?\\n/).pop() || "{}";
-          const parsed = JSON.parse(line);
-          resolve({
-            playing: Boolean(parsed.playing),
-            title: String(parsed.title || "").slice(0, 120),
-            artist: String(parsed.artist || "").slice(0, 80),
-            sourceApp: String(parsed.sourceApp || "").slice(0, 80),
-          });
-        } catch {
-          resolve({ playing: false, title: "", artist: "", sourceApp: "" });
-        }
-      },
-    );
-  });
+    const parsed = JSON.parse(String(resp.raw || "{}"));
+    return {
+      playing: Boolean(parsed.playing),
+      title: String(parsed.title || "").slice(0, 120),
+      artist: String(parsed.artist || "").slice(0, 80),
+      sourceApp: String(parsed.sourceApp || "").slice(0, 80),
+    };
+  } catch {
+    return { playing: false, title: "", artist: "", sourceApp: "" };
+  }
 }
 
 async function pollLiveStatesOnce() {
   if (liveWatchBusy || !mainWindow || mainWindow.isDestroyed()) return;
+  if (!liveDetectVpn && !liveDetectMusic) return;
   liveWatchBusy = true;
   try {
-    const vpn = detectVpnNetworkStatus();
-    if (vpn.vpnConnected !== lastVpnStatus.vpnConnected || vpn.vpnAdapter !== lastVpnStatus.vpnAdapter) {
-      lastVpnStatus = vpn;
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("network:status", vpn);
+    if (liveDetectVpn) {
+      const vpn = detectVpnNetworkStatus();
+      if (vpn.vpnConnected !== lastVpnStatus.vpnConnected || vpn.vpnAdapter !== lastVpnStatus.vpnAdapter) {
+        lastVpnStatus = vpn;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("network:status", vpn);
+        }
       }
     }
-    if (process.platform === "win32" && mainWindow.isVisible()) {
+    if (liveDetectMusic && process.platform === "win32" && mainWindow.isVisible() && win32WorkerReady) {
       const media = await queryMediaStatusWin32();
       if (
         media.playing !== lastMediaStatus.playing ||
@@ -3472,9 +3537,10 @@ async function pollLiveStatesOnce() {
 function startLiveStateWatcher() {
   if (liveWatchTimer) return;
   pollLiveStatesOnce().catch(() => {});
+  // Calm 8s polling using persistent Win32 worker (zero powershell.exe spawns!)
   liveWatchTimer = setInterval(() => {
     pollLiveStatesOnce().catch(() => {});
-  }, 3500);
+  }, 8000);
 }
 
 app.whenReady().then(async () => {

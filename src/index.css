@@ -267,15 +267,12 @@ html.desktop-overlay #root {
 @keyframes aurora-sheen {
   0% {
     opacity: 0.42;
-    filter: hue-rotate(0deg);
   }
   50% {
-    opacity: 0.85;
-    filter: hue-rotate(28deg);
+    opacity: 0.88;
   }
   100% {
     opacity: 0.42;
-    filter: hue-rotate(0deg);
   }
 }
 

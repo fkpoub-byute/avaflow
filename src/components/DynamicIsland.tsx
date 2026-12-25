@@ -186,6 +186,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
   const openTimerRef = useRef<number | null>(null);
   const quickFileRef = useRef<HTMLInputElement | null>(null);
   const dragStartRef = useRef<{ clientX: number; startPct: number } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const islandShellRef = useRef<HTMLDivElement | null>(null);
   const sensorRef = useRef<HTMLDivElement | null>(null);
   const onHoverChangeRef = useRef(onHoverChange);
@@ -637,23 +638,32 @@ export function DynamicIsland(props: DynamicIslandProps) {
   const handleDragPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!dragStartRef.current) return;
     const curX = isDesktopOverlay ? e.screenX : e.clientX;
-    const dx = curX - dragStartRef.current.clientX;
-    const vw = Math.max(
-      isDesktopOverlay ? (window.screen?.availWidth || window.innerWidth) : window.innerWidth,
-      320,
-    );
-    let nextPct = dragStartRef.current.startPct + (dx / vw) * 100;
-    // Soft magnetic snap to center / edges
-    if (Math.abs(nextPct - 50) < 3) nextPct = 50;
-    else if (nextPct < 10) nextPct = 8;
-    else if (nextPct > 90) nextPct = 92;
-    const clamped = Math.max(6, Math.min(94, Math.round(nextPct * 10) / 10));
-    const inferredPos =
-      clamped <= 28 ? "top-left" : clamped >= 72 ? "top-right" : "top-center";
-    props.onAppearanceChange({ topXPercent: clamped, position: inferredPos });
+    if (dragRafRef.current !== null) return;
+    dragRafRef.current = window.requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      if (!dragStartRef.current) return;
+      const dx = curX - dragStartRef.current.clientX;
+      const vw = Math.max(
+        isDesktopOverlay ? (window.screen?.availWidth || window.innerWidth) : window.innerWidth,
+        320,
+      );
+      let nextPct = dragStartRef.current.startPct + (dx / vw) * 100;
+      // Soft magnetic snap to center / edges
+      if (Math.abs(nextPct - 50) < 3) nextPct = 50;
+      else if (nextPct < 10) nextPct = 8;
+      else if (nextPct > 90) nextPct = 92;
+      const clamped = Math.max(6, Math.min(94, Math.round(nextPct)));
+      const inferredPos =
+        clamped <= 28 ? "top-left" : clamped >= 72 ? "top-right" : "top-center";
+      props.onAppearanceChange({ topXPercent: clamped, position: inferredPos });
+    });
   };
 
   const handleDragPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
     if (!dragStartRef.current) return;
     dragStartRef.current = null;
     setDraggingTop(false);
@@ -881,7 +891,10 @@ export function DynamicIsland(props: DynamicIslandProps) {
             opacity: isTucked ? 0 : 1,
             transformOrigin:
               appearance.position === "bottom-center" ? "bottom center" : "top center",
-            backdropFilter: appearance.islandOpacity < 100 ? "blur(20px) saturate(135%)" : undefined,
+            backdropFilter:
+              !isDesktopOverlay && appearance.islandOpacity < 100
+                ? "blur(20px) saturate(135%)"
+                : undefined,
             ["--island-accent" as string]: accent,
             ["--island-accent-2" as string]: theme.accentSecondary,
           }}
@@ -897,15 +910,17 @@ export function DynamicIsland(props: DynamicIslandProps) {
                   : "island-material-glass"
           } ${isProcessing ? "island-processing-rim" : ""}`}
         >
-          {/* Ambient breathing accent halo directly behind capsule */}
+          {/* Ambient breathing accent halo directly behind capsule (blur-free on desktop overlay for 0 GPU stall) */}
           {appearance.ambientRimGlow !== false && !appearance.ecoMode && !isTucked && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-x-5 -inset-y-2 -z-20 rounded-[40px] blur-2xl island-ambient-halo"
+              className={`pointer-events-none absolute -inset-x-5 -inset-y-2 -z-20 rounded-[40px] ${
+                isDesktopOverlay ? "" : "blur-2xl island-ambient-halo"
+              }`}
               style={{
-                background: `radial-gradient(ellipse 70% 80% at 50% 42%, ${hexAlpha(
+                background: `radial-gradient(ellipse 68% 76% at 50% 42%, ${hexAlpha(
                   isRecording ? "#f43f5e" : accent,
-                  isRecording ? Math.min(55, 24 + audioLevel * 38) : expanded ? 18 : 22,
+                  isRecording ? Math.min(48, 22 + audioLevel * 32) : expanded ? 14 : 18,
                 )}, transparent 72%)`,
               }}
             />
@@ -952,7 +967,9 @@ export function DynamicIsland(props: DynamicIslandProps) {
         {/* In-island non-blocking toast notification */}
         {props.toastMessage && (
           <div
-            className={`pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#0A0C12]/95 px-4 py-1.5 text-xs text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md animate-panel-in whitespace-nowrap ${
+            className={`pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#0A0C12]/95 px-4 py-1.5 text-xs text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.6)] ${
+              isDesktopOverlay ? "" : "backdrop-blur-md"
+            } animate-panel-in whitespace-nowrap ${
               isDesktopOverlay && !expanded ? "bottom-1.5" : "top-24"
             }`}
           >

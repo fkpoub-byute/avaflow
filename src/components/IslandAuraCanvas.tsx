@@ -62,7 +62,7 @@ export function IslandAuraCanvas({
     if (prefersReduced) return;
 
     const drops: Drop[] = [];
-    const maxDrops = kind === "christmas" || kind === "snow" || kind === "rain" ? 24 : 16;
+    const maxDrops = kind === "christmas" || kind === "snow" || kind === "rain" ? 14 : 10;
 
     const spawn = (w: number, h: number, k: ParticleKind, cols: string[]): Drop => {
       const fromSides = Math.random() < 0.4;
@@ -139,22 +139,19 @@ export function IslandAuraCanvas({
         return;
       }
       rafId = window.requestAnimationFrame(loop);
-      if (now - lastDraw < 36) return;
+      if (now - lastDraw < 50) return;
       lastDraw = now;
       tickCount += 1;
 
       const { kind: k, colors: cols, expanded: isExp } = propsRef.current;
       const w = isExp ? 900 : 356;
       const h = isExp ? 176 : 134;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const tw = Math.round(w * dpr);
-      const th = Math.round(h * dpr);
-      if (canvas.width !== tw || canvas.height !== th) {
-        canvas.width = tw;
-        canvas.height = th;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
       }
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
       if (drops.length < maxDrops && tickCount % (k === "snow" || k === "christmas" || k === "rain" ? 3 : 5) === 0) {

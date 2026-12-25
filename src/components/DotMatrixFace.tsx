@@ -167,13 +167,29 @@ export function DotMatrixFace({
       pointerRef.current.targetY = 0;
       return;
     }
+    const bridge = typeof window !== "undefined" ? window.avaflowDesktop : undefined;
+    if (bridge?.isDesktop && bridge.onCursorGaze) {
+      // Full-screen desktop gaze stream from native Win32 cursor position (works anywhere on screen!)
+      const offGaze = bridge.onCursorGaze((gaze) => {
+        if (!gaze) return;
+        const gx = Number(gaze.x);
+        const gy = Number(gaze.y);
+        if (!Number.isFinite(gx) || !Number.isFinite(gy)) return;
+        pointerRef.current.targetX = Math.max(-1, Math.min(1, gx));
+        pointerRef.current.targetY = Math.max(-1, Math.min(1, gy));
+      });
+      return () => {
+        offGaze?.();
+      };
+    }
+
     const invalidateRect = () => {
       canvasRectRef.current.ts = 0;
     };
     let lastSample = 0;
     const handleMove = (e: PointerEvent | MouseEvent) => {
       const now = performance.now();
-      if (now - lastSample < 28) return; // cap to ~35Hz sampling for low CPU
+      if (now - lastSample < 32) return; // cap to ~30Hz sampling for low CPU
       lastSample = now;
       const cache = canvasRectRef.current;
       if (now - cache.ts > 600 || cache.ts === 0) {
@@ -215,7 +231,7 @@ export function DotMatrixFace({
     let running = false;
     let lastDrawAt = 0;
     const startTime = performance.now();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -262,15 +278,18 @@ export function DotMatrixFace({
         emo === "online" ||
         emo === "vpn";
 
+      const gazeMoving =
+        Math.abs(pointerRef.current.targetX - pointerRef.current.x) > 0.025 ||
+        Math.abs(pointerRef.current.targetY - pointerRef.current.y) > 0.025;
       const minInterval = eco
         ? isActiveEmo
-          ? 34
-          : 78
-        : isActiveEmo
-          ? 16
+          ? 42
+          : 90
+        : isActiveEmo || gazeMoving
+          ? 28
           : emo === "sleepy"
-            ? 90
-            : 38;
+            ? 110
+            : 52;
       if (now - lastDrawAt < minInterval) return;
       lastDrawAt = now;
 
@@ -916,30 +935,78 @@ export function DotMatrixFace({
       ctx.fillStyle = palette.dim;
       ctx.fill();
 
-      // Draw active dots (zero per-frame allocations)
-      for (let i = 0; i < activeCount; i++) {
-        const px = activeX[i];
-        const py = activeY[i];
-        const val = activeVal[i];
-        if (val > 0.36 && glowFactor > 0.05) {
-          ctx.fillStyle = `rgba(${ar},${ag},${ab},${(val * 0.26 * glowFactor).toFixed(2)})`;
-          drawDot(ctx, shape, px, py, dotR * (1.55 + val * 0.42));
+      // Batched glow & active dot passes (8 draw calls max instead of ~220 fill calls!)
+      if (activeCount > 0) {
+        if (glowFactor > 0.05) {
+          ctx.fillStyle = `rgb(${ar},${ag},${ab})`;
+          ctx.globalAlpha = 0.22 * glowFactor;
+          ctx.beginPath();
+          for (let i = 0; i < activeCount; i++) {
+            const val = activeVal[i];
+            if (val > 0.36) {
+              addDotSubpath(ctx, shape, activeX[i], activeY[i], dotR * (1.55 + val * 0.36));
+            }
+          }
+          ctx.fill();
         }
-        ctx.fillStyle = `rgba(${ar},${ag},${ab},${(0.18 + val * 0.82).toFixed(2)})`;
-        drawDot(ctx, shape, px, py, dotR * (0.76 + val * 0.3));
+        ctx.fillStyle = `rgb(${ar},${ag},${ab})`;
+        // Low / mid / bright alpha buckets
+        ctx.globalAlpha = 0.42;
+        ctx.beginPath();
+        let hasLow = false;
+        for (let i = 0; i < activeCount; i++) {
+          const val = activeVal[i];
+          if (val <= 0.45) {
+            addDotSubpath(ctx, shape, activeX[i], activeY[i], dotR * (0.76 + val * 0.3));
+            hasLow = true;
+          }
+        }
+        if (hasLow) ctx.fill();
+
+        ctx.globalAlpha = 0.74;
+        ctx.beginPath();
+        let hasMid = false;
+        for (let i = 0; i < activeCount; i++) {
+          const val = activeVal[i];
+          if (val > 0.45 && val <= 0.78) {
+            addDotSubpath(ctx, shape, activeX[i], activeY[i], dotR * (0.76 + val * 0.3));
+            hasMid = true;
+          }
+        }
+        if (hasMid) ctx.fill();
+
+        ctx.globalAlpha = 0.98;
+        ctx.beginPath();
+        let hasHigh = false;
+        for (let i = 0; i < activeCount; i++) {
+          const val = activeVal[i];
+          if (val > 0.78) {
+            addDotSubpath(ctx, shape, activeX[i], activeY[i], dotR * (0.76 + val * 0.3));
+            hasHigh = true;
+          }
+        }
+        if (hasHigh) ctx.fill();
+        ctx.globalAlpha = 1;
       }
 
-      // Draw blush / tongue dots
-      for (let i = 0; i < blushCount; i++) {
-        const px = blushX[i];
-        const py = blushY[i];
-        const val = blushVal[i];
+      // Batched blush / tongue dots
+      if (blushCount > 0) {
+        ctx.fillStyle = `rgb(${br},${bg},${bb})`;
         if (glowFactor > 0.05) {
-          ctx.fillStyle = `rgba(${br},${bg},${bb},${(val * 0.26 * glowFactor).toFixed(2)})`;
-          drawDot(ctx, shape, px, py, dotR * 1.65);
+          ctx.globalAlpha = 0.2 * glowFactor;
+          ctx.beginPath();
+          for (let i = 0; i < blushCount; i++) {
+            addDotSubpath(ctx, shape, blushX[i], blushY[i], dotR * 1.62);
+          }
+          ctx.fill();
         }
-        ctx.fillStyle = `rgba(${br},${bg},${bb},${(val * 0.78).toFixed(2)})`;
-        drawDot(ctx, shape, px, py, dotR * 0.84);
+        ctx.globalAlpha = 0.76;
+        ctx.beginPath();
+        for (let i = 0; i < blushCount; i++) {
+          addDotSubpath(ctx, shape, blushX[i], blushY[i], dotR * 0.84);
+        }
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
     };
 

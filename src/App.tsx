@@ -590,14 +590,36 @@ export default function App() {
       }, appearance.idleSleepSeconds * 1000);
     };
     resetSleep();
+    let lastGazeReset = 0;
+    const offGaze = window.avaflowDesktop?.onCursorGaze?.(() => {
+      const now = Date.now();
+      if (now - lastGazeReset < 2500) return;
+      lastGazeReset = now;
+      resetSleep();
+    });
     window.addEventListener("mousemove", resetSleep, { passive: true });
     window.addEventListener("keydown", resetSleep, { passive: true });
     return () => {
+      offGaze?.();
       window.removeEventListener("mousemove", resetSleep);
       window.removeEventListener("keydown", resetSleep);
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current);
     };
   }, [appearance.idleSleepSeconds]);
+
+  // Tell Electron desktop when to pause/enable native cursor gaze tracking & live system watchers
+  useEffect(() => {
+    window.avaflowDesktop?.setGazeEnabled?.(
+      Boolean(appearance.followCursor && !appearance.ecoMode && !onboardingOpen),
+    );
+  }, [appearance.followCursor, appearance.ecoMode, onboardingOpen]);
+
+  useEffect(() => {
+    window.avaflowDesktop?.setLiveWatchConfig?.({
+      detectMusic: appearance.detectMusic !== false,
+      detectNetworkVpn: appearance.detectNetworkVpn !== false,
+    });
+  }, [appearance.detectMusic, appearance.detectNetworkVpn]);
 
   // Live browser online / offline watcher
   useEffect(() => {
@@ -1017,7 +1039,7 @@ export default function App() {
           stopRecording(false);
           notify(`حداکثر زمان ضبط (${MAX_AUDIO_DURATION_LABEL}) به پایان رسید و تبدیل صوت آغاز شد.`);
         }
-      }, 250);
+      }, 500);
 
       setIsRecording(true);
       playEmotionSound("listening", soundSettings);
@@ -1480,9 +1502,9 @@ export default function App() {
               background: isDark ? currentTheme.desktopDarkBg : currentTheme.desktopLightBg,
             }
       }
-      className={`relative min-h-screen w-full transition-colors duration-500 ${
-        isDark ? "text-zinc-100" : "text-zinc-900"
-      }`}
+      className={`relative min-h-screen w-full ${
+        isDesktopOverlay ? "" : "transition-colors duration-500"
+      } ${isDark ? "text-zinc-100" : "text-zinc-900"}`}
     >
       {/* Subtle ambient dot grid overlay + living seasonal spotlight (hidden in transparent desktop app mode) */}
       {!isDesktopOverlay && (
