@@ -1,0 +1,69 @@
+PROPRIETARY SOFTWARE LICENSE — ALL RIGHTS RESERVED
+Ava Flow (آوا فلو) — Version 2.2.0
+Copyright (c) 2026 Ali Ashrafi / Ava Flow. All rights reserved.
+
+================================================================================
+ENGLISH — END-USER LICENSE AGREEMENT (EULA)
+================================================================================
+
+1. Grant of License (Free End-User Use)
+   You are granted a limited, non-exclusive, non-transferable, revocable license
+   to download, install, and run the official compiled installer
+   ("AvaFlow-Setup.exe") released via official Ava Flow distribution channels
+   for personal or internal productivity use, free of charge.
+
+2. Closed Source & Restrictions
+   This software is NOT open source. The source code, UI assets, animations,
+   architecture, branding, and internal implementation remain the exclusive
+   intellectual property of Ava Flow / Ali Ashrafi.
+   Without prior written permission from the copyright holder, you may NOT:
+   - Copy, publish, mirror, or redistribute the source code or modified builds;
+   - Reverse engineer, decompile, disassemble, or extract proprietary code;
+   - Resell, rebrand, sublicense, or bundle Ava Flow into commercial products;
+   - Claim authorship or remove copyright/attribution notices.
+
+3. Privacy & Local Processing
+   Local/offline Whisper models and encrypted API keys (Windows DPAPI) remain
+   strictly on your device. When you choose a cloud or custom API endpoint, audio
+   is transmitted directly to your selected provider under that provider's terms.
+
+4. No Warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+5. Contact & Licensing Inquiries
+   Email: ali.1600.ashrafi@gmail.com
+   Project: https://github.com/fkpoub-byute/avaflow
+
+================================================================================
+فارسی — توافق‌نامه مجوز استفاده کاربر نهایی (تمامی حقوق محفوظ است)
+================================================================================
+
+۱. اجازه استفاده رایگان
+   شما مجاز هستید فایل نصبی رسمی برنامه («AvaFlow-Setup.exe») را از کانال‌های
+   رسمی انتشار آوا فلو دانلود، نصب و به‌صورت رایگان برای استفاده‌ی شخصی یا
+   روزمره اجرا نمایید.
+
+۲. انحصاری بودن کد و محدودیت‌ها
+   این نرم‌افزار متن‌باز (Open Source) نیست. کد منبع، طراحی رابط کاربری،
+   انیمیشن‌ها، معماری، هویت بصری و جزئیات فنی به‌طور کامل متعلق به
+   علی اشرفی / آوا فلو است.
+   بدون دریافت مجوز کتبی قبلی، موارد زیر مجاز نیست:
+   - کپی، انتشار عمومی، یا بازنشر کد منبع و نسخه‌های تغییر‌یافته؛
+   - مهندسی معکوس، دیکامپایل کردن یا استخراج کدهای داخلی نرم‌افزار؛
+   - فروش، تغییر نام تجاری، یا استفاده در محصولات تجاری دیگر؛
+   - حذف نام صاحب اثر یا اعلان حق نشر (Copyright).
+
+۳. حریم خصوصی و پردازش محلی
+   مدل‌های لوکال/آفلاین و کلیدهای API رمزنگاری‌شده (Windows DPAPI) به‌صورت
+   کامل روی سیستم خودتان نگهداری می‌شوند. هنگام استفاده از سرویس ابری یا API
+   دلخواه، صدا مستقیماً به همان سرویس انتخابی شما ارسال می‌شود.
+
+۴. سلب مسئولیت (As-Is)
+   این نرم‌افزار «همان‌گونه که هست» و بدون هرگونه ضمانت صریح یا ضمنی ارائه
+   می‌شود.
+
+۵. ارتباط و درخواست مجوز
+   ایمیل پشتیبانی: ali.1600.ashrafi@gmail.com
+   صفحه رسمی پروژه: https://github.com/fkpoub-byute/avaflow

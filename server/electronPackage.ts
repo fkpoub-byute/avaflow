@@ -3788,13 +3788,11 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build AvaFlow-Setup.exe and publish on Release/Tag
+      - name: Build AvaFlow-Setup.exe
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: \${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: \${{ secrets.CSC_KEY_PASSWORD }}
-          EVENT_NAME: \${{ github.event_name }}
-          REF_NAME: \${{ github.ref }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
             Write-Host "CSC_LINK secret not set; building unsigned installer (see CODE_SIGNING_GUIDE_FA.txt)."
@@ -3802,13 +3800,41 @@ jobs:
           } else {
             Write-Host "CSC_LINK detected; signing installer with SHA-256 certificate."
           }
-          $shouldPublish = ($env:EVENT_NAME -eq "release") -or ($env:REF_NAME -like "refs/tags/v*")
-          if ($shouldPublish) {
-            npx electron-builder --win nsis --publish always
-          } else {
-            npx electron-builder --win nsis --publish never
-          }
+          npx electron-builder --win nsis --publish never
         shell: pwsh
+
+      - name: Publish installer to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: \${{ github.ref_name }}
+          REF_TYPE: \${{ github.ref_type }}
+        run: |
+          $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
+          $version = $pkg.version
+          $tag = if ($env:REF_TYPE -eq "tag" -and $env:REF_NAME -like "v*") { $env:REF_NAME } else { "v$version" }
+          $exePath = "dist-exe/AvaFlow-Setup.exe"
+          $ymlPath = "dist-exe/latest.yml"
+          $assets = @($exePath)
+          if (Test-Path $ymlPath) { $assets += $ymlPath }
+          $notes = @(
+            "## Ava Flow $tag — آوا فلو",
+            "",
+            "**Download:** Click \`\`AvaFlow-Setup.exe\`\` below to install on Windows 10/11 (x64).",
+            "**دانلود:** فقط فایل \`\`AvaFlow-Setup.exe\`\` زیر را دانلود و نصب کنید.",
+            "- License: Proprietary (All Rights Reserved)",
+            "- Support: ali.1600.ashrafi@gmail.com"
+          ) -join "\`n"
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          if ($exists) {
+            gh release upload $tag @assets --clobber
+            gh release edit $tag --title "Ava Flow $tag" --notes $notes --latest
+          } else {
+            gh release create $tag @assets --title "Ava Flow $tag" --notes $notes --latest
+          }
 
       - name: Upload Windows installer (.exe only)
         uses: actions/upload-artifact@v4

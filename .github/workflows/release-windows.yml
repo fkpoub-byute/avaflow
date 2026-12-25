@@ -42,15 +42,13 @@ jobs:
         working-directory: release-staging
         run: npm install --no-audit --no-fund
 
-      - name: Build Windows installer (.exe) and publish on Release/Tag
+      - name: Build Windows installer (.exe)
         working-directory: release-staging
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
             Write-Host "CSC_LINK secret not set; building unsigned installer (see CODE_SIGNING_GUIDE_FA.txt)."
@@ -58,14 +56,57 @@ jobs:
           } else {
             Write-Host "CSC_LINK detected; signing installer with SHA-256 certificate."
           }
+          npx electron-builder --win nsis --publish never
 
-          $shouldPublish = ($env:EVENT_NAME -eq "release") -or ($env:REF_NAME -like "refs/tags/v*")
-          if ($shouldPublish) {
-            Write-Host "Publishing AvaFlow-Setup.exe + latest.yml to GitHub Release..."
-            npx electron-builder --win nsis --publish always
+      - name: Publish installer to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $pkg = Get-Content -Raw "release-staging/package.json" | ConvertFrom-Json
+          $version = $pkg.version
+          $tag = if ($env:REF_TYPE -eq "tag" -and $env:REF_NAME -like "v*") { $env:REF_NAME } else { "v$version" }
+          $exePath = "release-staging/dist-exe/AvaFlow-Setup.exe"
+          $ymlPath = "release-staging/dist-exe/latest.yml"
+
+          if (-not (Test-Path $exePath)) {
+            throw "Installer not found at $exePath"
+          }
+
+          $assets = @($exePath)
+          if (Test-Path $ymlPath) {
+            $assets += $ymlPath
+          }
+
+          $notes = @(
+            "## Ava Flow $tag — آوا فلو",
+            "",
+            "**Download:** Click ``AvaFlow-Setup.exe`` below to install on Windows 10/11 (x64).",
+            "**دانلود:** فقط فایل ``AvaFlow-Setup.exe`` زیر را دانلود و روی ویندوز ۱۰/۱۱ (۶۴ بیت) نصب کنید.",
+            "",
+            "- Full-screen smooth eye tracking & ultra-light performance",
+            "- Native tight clickable & touchable Dynamic Island window",
+            "- Direct Win32 text injection (Chrome URL bar, Word, Notepad, Terminal)",
+            "- Encrypted API key storage (Windows DPAPI) & offline Whisper support",
+            "- License: Proprietary (All Rights Reserved) — free for end-user installation",
+            "- Support: ali.1600.ashrafi@gmail.com"
+          ) -join "`n"
+
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+
+          if ($exists) {
+            Write-Host "Updating existing GitHub Release $tag..."
+            gh release upload $tag @assets --clobber
+            gh release edit $tag --title "Ava Flow $tag" --notes $notes --latest
           } else {
-            Write-Host "Building AvaFlow-Setup.exe as Actions artifact (no tag/release publish)."
-            npx electron-builder --win nsis --publish never
+            Write-Host "Creating new GitHub Release $tag..."
+            gh release create $tag @assets --title "Ava Flow $tag" --notes $notes --latest
           }
 
       - name: Upload Windows installer (.exe only)
