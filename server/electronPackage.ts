@@ -49,9 +49,8 @@ const PACKAGE_JSON = JSON.stringify(
         artifactName: "AvaFlow-Setup.exe",
       },
       nsis: {
-        oneClick: false,
+        oneClick: true,
         perMachine: false,
-        allowToChangeInstallationDirectory: true,
         createDesktopShortcut: true,
         createStartMenuShortcut: true,
         shortcutName: "Ava Flow",
@@ -172,7 +171,7 @@ contextBridge.exposeInMainWorld("avaflowDesktop", {
   saveSecrets: (secrets) => ipcRenderer.invoke("security:save-secrets", secrets || {}),
   clearSecrets: () => ipcRenderer.invoke("security:clear-secrets"),
   checkForUpdates: () => ipcRenderer.invoke("updater:check"),
-  downloadUpdate: () => ipcRenderer.invoke("updater:download"),
+  downloadUpdate: (opts) => ipcRenderer.invoke("updater:download", opts || {}),
   installUpdate: () => ipcRenderer.invoke("updater:install"),
   setAutoUpdate: (enabled) => ipcRenderer.invoke("updater:set-auto", Boolean(enabled)),
   onUpdaterStatus: (cb) => {
@@ -229,8 +228,11 @@ const { execFile, spawn } = require("child_process");
 const APP_VERSION = "2.2.1";
 const GITHUB_OWNER = "fkpoub-byute";
 const GITHUB_REPO = "avaflow";
+const GITHUB_FALLBACK_REPO = "avaflow-releases";
 const GITHUB_RELEASES_API = \`https://api.github.com/repos/\${GITHUB_OWNER}/\${GITHUB_REPO}/releases/latest\`;
+const GITHUB_FALLBACK_RELEASES_API = \`https://api.github.com/repos/\${GITHUB_OWNER}/\${GITHUB_FALLBACK_REPO}/releases/latest\`;
 const GITHUB_REPO_URL = \`https://github.com/\${GITHUB_OWNER}/\${GITHUB_REPO}\`;
+const GITHUB_FALLBACK_REPO_URL = \`https://github.com/\${GITHUB_OWNER}/\${GITHUB_FALLBACK_REPO}\`;
 
 const LOCAL_PORT = 47821;
 const RENDERER_DIR = path.join(__dirname, "..", "renderer");
@@ -2550,16 +2552,8 @@ function registerIpcHandlers() {
 
   // ===== GitHub Auto-Updater IPC =====
   ipcMain.handle("updater:check", async () => await checkForUpdatesNow());
-  ipcMain.handle("updater:download", async () => await downloadUpdateNow());
-  ipcMain.handle("updater:install", async () => {
-    if (electronAutoUpdater && app.isPackaged) {
-      try {
-        electronAutoUpdater.quitAndInstall(false, true);
-      } catch (err) {
-        logEvent("error", "quitAndInstall failed: " + String(err?.message || err));
-      }
-    }
-  });
+  ipcMain.handle("updater:download", async (_event, opts) => await downloadUpdateNow(opts));
+  ipcMain.handle("updater:install", async () => await installUpdateNow());
   ipcMain.handle("updater:set-auto", async (_event, enabled) => {
     const next = Boolean(enabled);
     writeSettings({ autoUpdateEnabled: next });
@@ -2676,7 +2670,7 @@ function registerIpcHandlers() {
             } catch {
               // ignore clipboard restore race
             }
-          }, 820);
+          }, 1800);
         }
 
         if (result.uipiBlocked) {
@@ -2819,12 +2813,15 @@ function buildWin32WorkerScript() {
     "  [DllImport(\\"user32.dll\\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool AllowSetForegroundWindow(int dwProcessId);",
+    "  [DllImport(\\"user32.dll\\")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool BringWindowToTop(IntPtr hWnd);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool IsWindow(IntPtr hWnd);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool IsIconic(IntPtr hWnd);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);",
     "  [DllImport(\\"user32.dll\\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);",
+    "  [DllImport(\\"user32.dll\\")] public static extern short GetAsyncKeyState(int vKey);",
     "  [DllImport(\\"kernel32.dll\\")] public static extern uint GetCurrentThreadId();",
     "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);",
     "  [DllImport(\\"user32.dll\\", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);",
@@ -2835,12 +2832,13 @@ function buildWin32WorkerScript() {
     "  [DllImport(\\"kernel32.dll\\")] public static extern bool CloseHandle(IntPtr hObject);",
     "  [DllImport(\\"advapi32.dll\\", SetLastError=true)] public static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);",
     "  [DllImport(\\"advapi32.dll\\", SetLastError=true)] public static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, out int TokenInformation, int TokenInformationLength, out int ReturnLength);",
+    "  const uint KEYEVENTF_EXTENDEDKEY = 0x0001;",
     "  const uint KEYEVENTF_KEYUP = 0x0002;",
     "  const uint KEYEVENTF_UNICODE = 0x0004;",
     "  const int SW_RESTORE = 9;",
     "  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;",
     "  const uint TOKEN_QUERY = 0x0008;",
-    "  static bool IsShellClass(string cls) { return cls == \\"Progman\\" || cls == \\"WorkerW\\" || cls == \\"Shell_TrayWnd\\" || cls == \\"Shell_SecondaryTrayWnd\\"; }",
+    "  static bool IsShellClass(string cls) { return cls == \\"Progman\\" || cls == \\"WorkerW\\" || cls == \\"Shell_TrayWnd\\" || cls == \\"Shell_SecondaryTrayWnd\\" || cls == \\"tooltips_class32\\"; }",
     "  static string GetCls(IntPtr h) { StringBuilder sb = new StringBuilder(128); GetClassName(h, sb, 128); return sb.ToString(); }",
     "  static string GetTitle(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }",
     "  static string GetProcName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return \\"\\"; } }",
@@ -2855,11 +2853,11 @@ function buildWin32WorkerScript() {
     "      return elev != 0;",
     "    } catch { return false; } finally { if (hTok != IntPtr.Zero) CloseHandle(hTok); if (hProc != IntPtr.Zero) CloseHandle(hProc); }",
     "  }",
-    "  static INPUT VkInput(ushort vk, bool keyUp) {",
+    "  static INPUT VkInput(ushort vk, bool keyUp, bool extended) {",
     "    INPUT inp = new INPUT(); inp.type = 1;",
     "    inp.U.ki.wVk = vk;",
     "    inp.U.ki.wScan = (ushort)MapVirtualKey(vk, 0);",
-    "    inp.U.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;",
+    "    inp.U.ki.dwFlags = (extended ? KEYEVENTF_EXTENDEDKEY : 0) | (keyUp ? KEYEVENTF_KEYUP : 0);",
     "    return inp;",
     "  }",
     "  static INPUT UniInput(ushort ch, bool keyUp) {",
@@ -2869,14 +2867,36 @@ function buildWin32WorkerScript() {
     "    inp.U.ki.dwFlags = KEYEVENTF_UNICODE | (keyUp ? KEYEVENTF_KEYUP : 0);",
     "    return inp;",
     "  }",
+    "  static uint SendOne(INPUT inp, int cbSize) {",
+    "    INPUT[] arr = new INPUT[1]; arr[0] = inp;",
+    "    return SendInput(1, arr, cbSize);",
+    "  }",
+    "  static uint SendChord(ushort[] keys, bool[] ext, int cbSize, int gapMs) {",
+    "    uint total = 0;",
+    "    for (int i = 0; i < keys.Length; i++) {",
+    "      total += SendOne(VkInput(keys[i], false, ext[i]), cbSize);",
+    "      Thread.Sleep(gapMs);",
+    "    }",
+    "    for (int i = keys.Length - 1; i >= 0; i--) {",
+    "      total += SendOne(VkInput(keys[i], true, ext[i]), cbSize);",
+    "      if (i > 0) Thread.Sleep(gapMs);",
+    "    }",
+    "    return total;",
+    "  }",
     "  static void ReleaseMods() {",
     "    byte[] mods = new byte[] { 0x11, 0xA2, 0xA3, 0x10, 0xA0, 0xA1, 0x12, 0xA4, 0xA5, 0x5B, 0x5C };",
-    "    foreach (byte m in mods) { keybd_event(m, (byte)MapVirtualKey(m, 0), 2, UIntPtr.Zero); }",
+    "    foreach (byte m in mods) {",
+    "      if ((GetAsyncKeyState(m) & 0x8000) != 0) {",
+    "        uint flags = KEYEVENTF_KEYUP | ((m == 0xA3 || m == 0xA5 || m == 0x5B || m == 0x5C) ? KEYEVENTF_EXTENDEDKEY : 0);",
+    "        keybd_event(m, (byte)MapVirtualKey(m, 0), flags, UIntPtr.Zero);",
+    "      }",
+    "    }",
     "  }",
     "  static bool ForceFocus(IntPtr target) {",
     "    if (target == IntPtr.Zero || !IsWindow(target)) return false;",
     "    if (GetForegroundWindow() == target) return true;",
     "    if (IsIconic(target)) ShowWindow(target, SW_RESTORE);",
+    "    try { AllowSetForegroundWindow(-1); } catch {}",
     "    IntPtr curFg = GetForegroundWindow();",
     "    uint curPid = 0; uint tgtPid = 0;",
     "    uint myTid = GetCurrentThreadId();",
@@ -2888,8 +2908,12 @@ function buildWin32WorkerScript() {
     "      if (tgtTid != 0 && tgtTid != myTid && tgtTid != curFgTid) att2 = AttachThreadInput(myTid, tgtTid, true);",
     "      BringWindowToTop(target);",
     "      SetForegroundWindow(target);",
-    "      for (int i = 0; i < 18; i++) {",
+    "      if (GetForegroundWindow() != target) {",
+    "        try { SwitchToThisWindow(target, true); } catch {}",
+    "      }",
+    "      for (int i = 0; i < 25; i++) {",
     "        if (GetForegroundWindow() == target) return true;",
+    "        if (i == 10) { BringWindowToTop(target); SetForegroundWindow(target); }",
     "        Thread.Sleep(20);",
     "      }",
     "      return GetForegroundWindow() == target;",
@@ -2933,9 +2957,9 @@ function buildWin32WorkerScript() {
     "    bool selfElev = IsProcessElevated((uint)ownPid);",
     "    bool tgtElev = IsProcessElevated(tgtPid);",
     "    if (tgtElev && !selfElev) return \\"UIPI|\\" + proc + \\"|\\" + title + \\"|0|0|\\" + Marshal.SizeOf(typeof(INPUT));",
-    "    ForceFocus(h);",
+    "    bool focused = ForceFocus(h);",
     "    ReleaseMods();",
-    "    Thread.Sleep(55);",
+    "    Thread.Sleep(focused ? 65 : 95);",
     "    int cbSize = Marshal.SizeOf(typeof(INPUT));",
     "    uint sent = 0;",
     "    string usedMethod = \\"win32-sendinput\\";",
@@ -2945,37 +2969,44 @@ function buildWin32WorkerScript() {
     "      for (int i = 0; i < txt.Length; i++) {",
     "        char c = txt[i];",
     "        if (c == (char)13) continue;",
-    "        if (c == (char)10) { uni.Add(VkInput(0x0D, false)); uni.Add(VkInput(0x0D, true)); }",
+    "        if (c == (char)10) { uni.Add(VkInput(0x0D, false, false)); uni.Add(VkInput(0x0D, true, false)); }",
     "        else { uni.Add(UniInput((ushort)c, false)); uni.Add(UniInput((ushort)c, true)); }",
     "      }",
-    "      if (uni.Count > 0) { sent = SendInput((uint)uni.Count, uni.ToArray(), cbSize); }",
+    "      for (int offset = 0; offset < uni.Count; offset += 64) {",
+    "        int count = Math.Min(64, uni.Count - offset);",
+    "        INPUT[] batch = new INPUT[count];",
+    "        uni.CopyTo(offset, batch, 0, count);",
+    "        sent += SendInput((uint)count, batch, cbSize);",
+    "        if (offset + 64 < uni.Count) Thread.Sleep(8);",
+    "      }",
     "      usedMethod = \\"win32-unicode\\";",
     "    } else {",
     "      bool isWinTerm = cls == \\"CASCADIA_HOSTING_WINDOW_CLASS\\" || proc.Equals(\\"WindowsTerminal\\", StringComparison.OrdinalIgnoreCase);",
     "      if (isWinTerm) {",
-    "        INPUT[] seq = new INPUT[6];",
-    "        seq[0] = VkInput(0x11, false); seq[1] = VkInput(0x10, false); seq[2] = VkInput(0x56, false);",
-    "        seq[3] = VkInput(0x56, true); seq[4] = VkInput(0x10, true); seq[5] = VkInput(0x11, true);",
-    "        sent = SendInput(6, seq, cbSize);",
+    "        sent = SendChord(new ushort[] { 0x11, 0x10, 0x56 }, new bool[] { false, false, false }, cbSize, 24);",
     "        usedMethod = \\"win32-terminal-paste\\";",
     "      } else {",
-    "        INPUT[] seq = new INPUT[4];",
-    "        seq[0] = VkInput(0x11, false); seq[1] = VkInput(0x56, false); seq[2] = VkInput(0x56, true); seq[3] = VkInput(0x11, true);",
-    "        sent = SendInput(4, seq, cbSize);",
+    "        sent = SendChord(new ushort[] { 0x11, 0x56 }, new bool[] { false, false }, cbSize, 22);",
+    "        usedMethod = \\"win32-ctrl-v\\";",
+    "      }",
+    "      if (sent < (uint)(isWinTerm ? 6 : 4)) {",
+    "        uint shiftIns = SendChord(new ushort[] { 0x10, 0x2D }, new bool[] { false, true }, cbSize, 24);",
+    "        if (shiftIns > 0) { sent = shiftIns; usedMethod = \\"win32-shift-insert\\"; }",
     "      }",
     "      if (sent == 0) {",
     "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 0, UIntPtr.Zero);",
     "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 0, UIntPtr.Zero);",
-    "        Thread.Sleep(18);",
+    "        Thread.Sleep(24);",
     "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 0, UIntPtr.Zero);",
+    "        Thread.Sleep(24);",
+    "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), KEYEVENTF_KEYUP, UIntPtr.Zero);",
     "        Thread.Sleep(18);",
-    "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 2, UIntPtr.Zero);",
-    "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 2, UIntPtr.Zero);",
-    "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 2, UIntPtr.Zero);",
+    "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), KEYEVENTF_KEYUP, UIntPtr.Zero);",
+    "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), KEYEVENTF_KEYUP, UIntPtr.Zero);",
     "        sent = isWinTerm ? 6 : 4; usedMethod = \\"win32-keybd-fallback\\";",
     "      }",
     "    }",
-    "    return \\"OK|\\" + proc + \\"|\\" + title + \\"|\\" + sent + \\"|\\" + usedMethod + \\"|\\" + cbSize;",
+    "    return \\"OK|\\" + proc + \\"|\\" + title + \\"|\\" + sent + \\"|\\" + usedMethod + (focused ? \\"\\" : \\"-nofocus\\") + \\"|\\" + cbSize;",
     "  }",
     "}",
     "'@",
@@ -3043,19 +3074,47 @@ function buildWin32WorkerScript() {
   ].join("\\n");
 }
 
+function getWin32WorkerScriptPath() {
+  try {
+    if (!fs.existsSync(CONFIG_DIR)) {
+      fs.mkdirSync(CONFIG_DIR, { recursive: true });
+    }
+  } catch {
+    // ignore mkdir race
+  }
+  const scriptPath = path.join(CONFIG_DIR, "ava-win32-worker.ps1");
+  const content = "\\uFEFF" + buildWin32WorkerScript();
+  let needsWrite = true;
+  try {
+    if (fs.existsSync(scriptPath) && fs.readFileSync(scriptPath, "utf8") === content) {
+      needsWrite = false;
+    }
+  } catch {
+    needsWrite = true;
+  }
+  if (needsWrite) {
+    fs.writeFileSync(scriptPath, content, "utf8");
+  }
+  return scriptPath;
+}
+
 function ensureWin32Worker() {
   if (process.platform !== "win32") return null;
   if (win32Worker && !win32Worker.killed) return win32Worker;
   try {
-    const encoded = Buffer.from(buildWin32WorkerScript(), "utf16le").toString("base64");
+    const scriptPath = getWin32WorkerScriptPath();
     const child = spawn(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath],
       { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
     );
     win32Worker = child;
     win32WorkerReady = false;
     win32WorkerBuf = "";
+
+    if (child.stdin) {
+      child.stdin.on("error", () => {});
+    }
 
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -3067,6 +3126,7 @@ function ensureWin32Worker() {
         if (!line) continue;
         if (line === "READY") {
           win32WorkerReady = true;
+          logEvent("info", "Win32 injector worker ready");
           continue;
         }
         try {
@@ -3086,11 +3146,12 @@ function ensureWin32Worker() {
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => {
       const msg = String(chunk || "").trim();
-      if (msg) logEvent("warn", "Win32 worker stderr: " + msg.slice(0, 220));
+      if (msg) logEvent("warn", "Win32 worker stderr: " + msg.slice(0, 260));
     });
 
-    child.on("exit", () => {
+    child.on("exit", (code) => {
       if (win32Worker === child) {
+        logEvent("warn", "Win32 worker exited with code " + String(code ?? "null"));
         win32Worker = null;
         win32WorkerReady = false;
         for (const [, pending] of win32Pending) {
@@ -3110,7 +3171,7 @@ function ensureWin32Worker() {
   }
 }
 
-function waitForWin32Ready(timeoutMs = 7000) {
+function waitForWin32Ready(timeoutMs = 10000) {
   if (win32WorkerReady) return Promise.resolve(true);
   ensureWin32Worker();
   return new Promise((resolve) => {
@@ -3127,10 +3188,10 @@ function waitForWin32Ready(timeoutMs = 7000) {
   });
 }
 
-function sendWin32Command(payload, timeoutMs = 4500) {
+function sendWin32Command(payload, timeoutMs = 5500) {
   return new Promise((resolve) => {
     const run = async () => {
-      const ready = await waitForWin32Ready(7000);
+      const ready = await waitForWin32Ready(10000);
       const child = ensureWin32Worker();
       if (!ready || !child || !child.stdin || child.stdin.destroyed) {
         return resolve({ ok: false, error: "موتور تزریق ویندوز آماده نیست (متن در کلیپ‌بورد کپی شد)." });
@@ -3199,8 +3260,14 @@ async function injectTextWin32({ targetHwnd, text, mode }) {
   return { ok: status === "OK", targetProcess, targetTitle, sentCount, method };
 }
 
-// ===== GitHub Auto-Updater (https://github.com/fkpoub-byute/avaflow) =====
+// ===== GitHub Auto-Updater + Direct Self-Install Fallback (fkpoub-byute/avaflow -> avaflow-releases) =====
 let electronAutoUpdater = null;
+let updateMethod = ""; // "electron-updater" | "direct-exe"
+let downloadedInstallerPath = "";
+let directInstallerLaunched = false;
+let directAssetUrl = "";
+let updateDownloadInFlight = false;
+let pendingAutoInstallAfterDownload = false;
 let lastUpdaterStatus = {
   state: "idle",
   currentVersion: APP_VERSION,
@@ -3214,63 +3281,6 @@ function emitUpdaterStatus(patch) {
   }
 }
 
-function initAutoUpdater() {
-  if (!app.isPackaged) return;
-  try {
-    const mod = require("electron-updater");
-    electronAutoUpdater = mod.autoUpdater;
-    if (!electronAutoUpdater) return;
-    electronAutoUpdater.autoDownload = false;
-    electronAutoUpdater.autoInstallOnAppQuit = true;
-    electronAutoUpdater.setFeedURL({
-      provider: "github",
-      owner: GITHUB_OWNER,
-      repo: GITHUB_REPO,
-    });
-    electronAutoUpdater.on("checking-for-update", () => {
-      emitUpdaterStatus({ state: "checking", message: "در حال بررسی مخزن GitHub..." });
-    });
-    electronAutoUpdater.on("update-available", (info) => {
-      emitUpdaterStatus({
-        state: "available",
-        latestVersion: info?.version || "",
-        releaseNotes: typeof info?.releaseNotes === "string" ? info.releaseNotes : "",
-        releaseUrl: GITHUB_REPO_URL + "/releases/latest",
-        message: "نسخه جدید آماده دانلود است.",
-      });
-    });
-    electronAutoUpdater.on("update-not-available", () => {
-      emitUpdaterStatus({
-        state: "not-available",
-        latestVersion: APP_VERSION,
-        message: "شما از آخرین نسخه استفاده می‌کنید.",
-      });
-    });
-    electronAutoUpdater.on("download-progress", (prog) => {
-      emitUpdaterStatus({
-        state: "downloading",
-        percent: Math.round(prog?.percent || 0),
-        message: "در حال دانلود به‌روزرسانی...",
-      });
-    });
-    electronAutoUpdater.on("update-downloaded", (info) => {
-      emitUpdaterStatus({
-        state: "downloaded",
-        latestVersion: info?.version || "",
-        percent: 100,
-        message: "به‌روزرسانی دانلود شد و آماده نصب است.",
-      });
-    });
-    electronAutoUpdater.on("error", (err) => {
-      const msg = String(err?.message || err);
-      logEvent("warn", "AutoUpdater error: " + msg);
-      emitUpdaterStatus({ state: "error", message: msg });
-    });
-  } catch (err) {
-    logEvent("warn", "electron-updater unavailable: " + String(err?.message || err));
-  }
-}
-
 function compareSemver(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
   const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -3281,28 +3291,275 @@ function compareSemver(a, b) {
   return 0;
 }
 
-async function checkForUpdatesNow() {
-  if (electronAutoUpdater && app.isPackaged) {
+function findSetupExeAsset(rel) {
+  const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+  const exact = assets.find((a) => String(a?.name || "").toLowerCase() === "avaflow-setup.exe" && a?.browser_download_url);
+  if (exact) return String(exact.browser_download_url);
+  const anyExe = assets.find((a) => String(a?.name || "").toLowerCase().endsWith(".exe") && a?.browser_download_url);
+  return anyExe ? String(anyExe.browser_download_url) : "";
+}
+
+async function fetchLatestReleaseMeta() {
+  const sources = [
+    { api: GITHUB_RELEASES_API, repoUrl: GITHUB_REPO_URL },
+    { api: GITHUB_FALLBACK_RELEASES_API, repoUrl: GITHUB_FALLBACK_REPO_URL },
+  ];
+  let lastErr = null;
+  for (const src of sources) {
     try {
-      await electronAutoUpdater.checkForUpdates();
-      return lastUpdaterStatus;
+      const rel = await fetchJsonText(src.api);
+      if (rel && rel.tag_name) {
+        return { rel, repoUrl: src.repoUrl };
+      }
     } catch (err) {
-      logEvent("warn", "electronAutoUpdater check failed: " + String(err?.message || err));
+      lastErr = err;
     }
   }
-  emitUpdaterStatus({ state: "checking", message: "در حال بررسی GitHub Releases..." });
+  throw lastErr || new Error("HTTP 404");
+}
+
+function downloadInstallerHttps(url, destPath, onProgress, maxRedirects = 10) {
+  return new Promise((resolve, reject) => {
+    const tmpPath = destPath + ".part";
+    const cleanupTmp = () => {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+    };
+
+    const doGet = (currentUrl, redirectsLeft) => {
+      let parsed;
+      try {
+        parsed = new URL(currentUrl);
+      } catch {
+        cleanupTmp();
+        return reject(new Error("Invalid update URL"));
+      }
+      if (parsed.protocol !== "https:") {
+        cleanupTmp();
+        return reject(new Error("Refused non-HTTPS update URL"));
+      }
+
+      const req = https.get(
+        parsed.toString(),
+        {
+          headers: {
+            "User-Agent": "AvaFlow-Desktop/" + APP_VERSION,
+            Accept: "application/octet-stream,*/*",
+          },
+          timeout: 30000,
+        },
+        (res) => {
+          const code = res.statusCode || 0;
+          if ([301, 302, 303, 307, 308].includes(code) && res.headers.location) {
+            res.resume();
+            if (redirectsLeft <= 0) {
+              cleanupTmp();
+              return reject(new Error("Too many redirects while downloading update"));
+            }
+            const nextUrl = new URL(res.headers.location, parsed).toString();
+            return doGet(nextUrl, redirectsLeft - 1);
+          }
+          if (code < 200 || code >= 300) {
+            res.resume();
+            cleanupTmp();
+            return reject(new Error("HTTP " + code));
+          }
+
+          const totalBytes = parseInt(String(res.headers["content-length"] || "0"), 10) || 0;
+          let receivedBytes = 0;
+          let lastEmitMs = 0;
+          const out = fs.createWriteStream(tmpPath);
+
+          res.on("data", (chunk) => {
+            receivedBytes += chunk.length;
+            const now = Date.now();
+            if (totalBytes > 0 && now - lastEmitMs > 180) {
+              lastEmitMs = now;
+              const pct = Math.min(99, Math.round((receivedBytes / totalBytes) * 100));
+              if (typeof onProgress === "function") onProgress(pct, receivedBytes, totalBytes);
+            }
+          });
+
+          res.pipe(out);
+
+          out.on("finish", () => {
+            out.close(() => {
+              try {
+                const stat = fs.statSync(tmpPath);
+                if (!stat || stat.size < 1024 * 1024) {
+                  cleanupTmp();
+                  return reject(new Error("Downloaded installer is incomplete or invalid"));
+                }
+                if (fs.existsSync(destPath)) {
+                  try { fs.unlinkSync(destPath); } catch {}
+                }
+                fs.renameSync(tmpPath, destPath);
+                if (typeof onProgress === "function") onProgress(100, stat.size, stat.size);
+                resolve(destPath);
+              } catch (e) {
+                cleanupTmp();
+                reject(e);
+              }
+            });
+          });
+
+          out.on("error", (err) => {
+            res.destroy();
+            cleanupTmp();
+            reject(err);
+          });
+        },
+      );
+      req.on("timeout", () => req.destroy(new Error("Update download timed out")));
+      req.on("error", (err) => {
+        cleanupTmp();
+        reject(err);
+      });
+    };
+
+    doGet(url, maxRedirects);
+  });
+}
+
+async function installUpdateNow() {
+  if (updateMethod === "electron-updater" && electronAutoUpdater && app.isPackaged) {
+    try {
+      electronAutoUpdater.quitAndInstall(true, true);
+      return { ok: true, method: "electron-updater" };
+    } catch (err) {
+      logEvent("error", "quitAndInstall failed: " + String(err?.message || err));
+    }
+  }
+
+  if (downloadedInstallerPath && fs.existsSync(downloadedInstallerPath)) {
+    try {
+      const stat = fs.statSync(downloadedInstallerPath);
+      if (!stat || stat.size < 1024 * 1024) {
+        return { ok: false, error: "فایل نصب‌کننده ناقص است؛ لطفاً دوباره دانلود کنید." };
+      }
+      logEvent("info", "Launching silent self-installer: " + downloadedInstallerPath);
+      directInstallerLaunched = true;
+      const child = spawn(downloadedInstallerPath, ["/S", "--updated", "--force-run"], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: false,
+      });
+      child.unref();
+      setTimeout(() => {
+        try { app.quit(); } catch {}
+      }, 300);
+      return { ok: true, method: "direct-exe" };
+    } catch (err) {
+      const msg = String(err?.message || err);
+      logEvent("error", "Direct silent install failed: " + msg);
+      return { ok: false, error: "خطا در اجرای نصب‌کننده خودکار: " + msg };
+    }
+  }
+
+  return { ok: false, error: "فایل به‌روزرسانی هنوز دانلود نشده است." };
+}
+
+function initAutoUpdater() {
+  if (!app.isPackaged) return;
   try {
-    const rel = await fetchJsonText(GITHUB_RELEASES_API);
+    const mod = require("electron-updater");
+    electronAutoUpdater = mod.autoUpdater;
+    if (!electronAutoUpdater) return;
+    electronAutoUpdater.autoDownload = readSettings().autoUpdateEnabled !== false;
+    electronAutoUpdater.autoInstallOnAppQuit = true;
+    electronAutoUpdater.setFeedURL({
+      provider: "github",
+      owner: GITHUB_OWNER,
+      repo: GITHUB_REPO,
+    });
+    electronAutoUpdater.on("checking-for-update", () => {
+      emitUpdaterStatus({ state: "checking", message: "در حال بررسی منبع به‌روزرسانی..." });
+    });
+    electronAutoUpdater.on("update-available", (info) => {
+      updateMethod = "electron-updater";
+      emitUpdaterStatus({
+        state: "available",
+        latestVersion: info?.version || "",
+        releaseNotes: typeof info?.releaseNotes === "string" ? info.releaseNotes : "",
+        releaseUrl: GITHUB_REPO_URL + "/releases/latest",
+        message: "نسخه جدید v" + (info?.version || "") + " پیدا شد؛ در حال دانلود خودکار...",
+      });
+    });
+    electronAutoUpdater.on("update-not-available", () => {
+      emitUpdaterStatus({
+        state: "not-available",
+        latestVersion: APP_VERSION,
+        message: "شما از آخرین نسخه استفاده می‌کنید.",
+      });
+    });
+    electronAutoUpdater.on("download-progress", (prog) => {
+      const pct = Math.round(prog?.percent || 0);
+      emitUpdaterStatus({
+        state: "downloading",
+        percent: pct,
+        message: "در حال دانلود خودکار به‌روزرسانی... " + pct + "%",
+      });
+    });
+    electronAutoUpdater.on("update-downloaded", (info) => {
+      updateMethod = "electron-updater";
+      updateDownloadInFlight = false;
+      const shouldInstallNow = pendingAutoInstallAfterDownload;
+      pendingAutoInstallAfterDownload = false;
+      emitUpdaterStatus({
+        state: "downloaded",
+        latestVersion: info?.version || "",
+        percent: 100,
+        message: "به‌روزرسانی دانلود شد و آماده نصب خودکار است.",
+      });
+      if (shouldInstallNow) {
+        installUpdateNow().catch(() => {});
+      }
+    });
+    electronAutoUpdater.on("error", (err) => {
+      const msg = String(err?.message || err);
+      logEvent("warn", "AutoUpdater error (will fall back to direct Releases EXE): " + msg);
+      updateDownloadInFlight = false;
+    });
+  } catch (err) {
+    logEvent("warn", "electron-updater unavailable: " + String(err?.message || err));
+  }
+}
+
+async function checkForUpdatesNow() {
+  const autoEnabled = readSettings().autoUpdateEnabled !== false;
+  if (electronAutoUpdater && app.isPackaged) {
+    electronAutoUpdater.autoDownload = autoEnabled;
+    try {
+      await electronAutoUpdater.checkForUpdates();
+      if (lastUpdaterStatus.state === "not-available" || lastUpdaterStatus.state === "downloaded" || lastUpdaterStatus.state === "downloading") {
+        return lastUpdaterStatus;
+      }
+    } catch (err) {
+      logEvent("warn", "electronAutoUpdater check failed, trying direct Releases API: " + String(err?.message || err));
+    }
+  }
+
+  emitUpdaterStatus({ state: "checking", message: "در حال بررسی منبع GitHub Releases..." });
+  try {
+    const { rel, repoUrl } = await fetchLatestReleaseMeta();
     const latestTag = String(rel?.tag_name || "").replace(/^v/i, "");
-    const releaseUrl = rel?.html_url || GITHUB_REPO_URL + "/releases";
+    const releaseUrl = rel?.html_url || repoUrl + "/releases";
+    const assetUrl = findSetupExeAsset(rel);
+    if (assetUrl) directAssetUrl = assetUrl;
+
     if (latestTag && compareSemver(latestTag, APP_VERSION) > 0) {
+      updateMethod = "direct-exe";
       emitUpdaterStatus({
         state: "available",
         latestVersion: latestTag,
         releaseNotes: String(rel?.body || "").slice(0, 600),
         releaseUrl,
-        message: "نسخه جدید v" + latestTag + " در GitHub موجود است.",
+        message: autoEnabled
+          ? "نسخه جدید v" + latestTag + " موجود است؛ شروع دانلود خودکار..."
+          : "نسخه جدید v" + latestTag + " در GitHub موجود است.",
       });
+      if (autoEnabled && assetUrl && app.isPackaged && !updateDownloadInFlight) {
+        downloadUpdateNow({ autoInstall: false }).catch(() => {});
+      }
     } else {
       emitUpdaterStatus({
         state: "not-available",
@@ -3325,22 +3582,73 @@ async function checkForUpdatesNow() {
   }
 }
 
-async function downloadUpdateNow() {
-  if (electronAutoUpdater && app.isPackaged) {
+async function downloadUpdateNow(opts) {
+  const autoInstall = Boolean(opts && opts.autoInstall);
+  if (updateDownloadInFlight) {
+    if (autoInstall) pendingAutoInstallAfterDownload = true;
+    return { ok: true };
+  }
+  pendingAutoInstallAfterDownload = autoInstall;
+  updateDownloadInFlight = true;
+
+  // 1) Try electron-updater first when packaged
+  if (electronAutoUpdater && app.isPackaged && updateMethod !== "direct-exe") {
     try {
-      emitUpdaterStatus({ state: "downloading", percent: 0, message: "شروع دانلود..." });
+      emitUpdaterStatus({ state: "downloading", percent: 0, message: "شروع دانلود خودکار..." });
       await electronAutoUpdater.downloadUpdate();
       return { ok: true };
     } catch (err) {
-      const msg = String(err?.message || err);
-      emitUpdaterStatus({ state: "error", message: msg });
-      return { ok: false, error: msg };
+      logEvent("warn", "electron-updater download failed, falling back to direct EXE: " + String(err?.message || err));
     }
   }
-  if (lastUpdaterStatus.releaseUrl) {
-    shell.openExternal(lastUpdaterStatus.releaseUrl);
+
+  // 2) Direct HTTPS download of AvaFlow-Setup.exe + silent in-place self-install
+  try {
+    let url = directAssetUrl;
+    if (!url) {
+      const { rel, repoUrl } = await fetchLatestReleaseMeta();
+      url = findSetupExeAsset(rel);
+      if (url) directAssetUrl = url;
+      if (rel?.html_url) emitUpdaterStatus({ releaseUrl: rel.html_url });
+      else emitUpdaterStatus({ releaseUrl: repoUrl + "/releases" });
+    }
+    if (!url) {
+      throw new Error("فایل AvaFlow-Setup.exe در آخرین Release پیدا نشد.");
+    }
+
+    const destPath = path.join(app.getPath("temp"), "AvaFlow-Update-Setup.exe");
+    emitUpdaterStatus({ state: "downloading", percent: 1, message: "در حال دانلود خودکار نصب‌کننده..." });
+    await downloadInstallerHttps(url, destPath, (pct) => {
+      emitUpdaterStatus({
+        state: "downloading",
+        percent: pct,
+        message: "در حال دانلود خودکار نصب‌کننده... " + pct + "%",
+      });
+    });
+
+    downloadedInstallerPath = destPath;
+    updateMethod = "direct-exe";
+    updateDownloadInFlight = false;
+    const shouldInstallNow = pendingAutoInstallAfterDownload;
+    pendingAutoInstallAfterDownload = false;
+
+    emitUpdaterStatus({
+      state: "downloaded",
+      percent: 100,
+      message: "نسخه جدید دانلود شد و آماده نصب خودکار است.",
+    });
+
+    if (shouldInstallNow) {
+      return await installUpdateNow();
+    }
+    return { ok: true };
+  } catch (err) {
+    updateDownloadInFlight = false;
+    pendingAutoInstallAfterDownload = false;
+    const msg = String(err?.message || err);
+    emitUpdaterStatus({ state: "error", message: "خطا در دانلود خودکار: " + msg });
+    return { ok: false, error: msg };
   }
-  return { ok: false, error: "دانلود مستقیم در نسخه نصب‌شده (.EXE) فعال است." };
 }
 
 // ===== Native Fullscreen & Game Mode Watcher =====
@@ -3589,6 +3897,29 @@ app.on("will-quit", () => {
   stopWin32Worker();
   if (localServer) {
     try { localServer.close(); } catch {}
+  }
+  if (
+    process.platform === "win32" &&
+    !directInstallerLaunched &&
+    updateMethod === "direct-exe" &&
+    readSettings().autoUpdateEnabled !== false &&
+    downloadedInstallerPath &&
+    fs.existsSync(downloadedInstallerPath)
+  ) {
+    try {
+      const stat = fs.statSync(downloadedInstallerPath);
+      if (stat && stat.size >= 1024 * 1024) {
+        directInstallerLaunched = true;
+        const child = spawn(downloadedInstallerPath, ["/S", "--updated", "--force-run"], {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: false,
+        });
+        child.unref();
+      }
+    } catch {
+      // ignore quit-time updater error
+    }
   }
 });
 

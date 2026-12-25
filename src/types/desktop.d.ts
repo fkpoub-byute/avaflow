@@ -197,7 +197,7 @@ export interface AvaFlowDesktopBridge {
   clearSecrets?: () => Promise<{ ok: boolean }>;
   // GitHub Auto-Updater
   checkForUpdates?: () => Promise<DesktopUpdaterStatus>;
-  downloadUpdate?: () => Promise<{ ok: boolean; error?: string }>;
+  downloadUpdate?: (opts?: { autoInstall?: boolean }) => Promise<{ ok: boolean; error?: string }>;
   installUpdate?: () => Promise<void>;
   setAutoUpdate?: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
   onUpdaterStatus?: (cb: (status: DesktopUpdaterStatus) => void) => () => void;

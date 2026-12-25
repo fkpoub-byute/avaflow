@@ -401,7 +401,7 @@ export function WindowsTab({
 
         {updater.message && (
           <div
-            className={`rounded-xl px-3 py-2 text-[11px] border flex flex-wrap items-center justify-between gap-2 ${
+            className={`rounded-xl px-3 py-2 text-[11px] border space-y-2 ${
               updater.state === "available" || updater.state === "downloaded"
                 ? "bg-emerald-500/12 border-emerald-400/30 text-emerald-100"
                 : updater.state === "error"
@@ -409,38 +409,48 @@ export function WindowsTab({
                   : "bg-white/[0.03] border-white/[0.07] text-zinc-300"
             }`}
           >
-            <span>{updater.message}</span>
-            <div className="flex items-center gap-1.5">
-              {updater.state === "available" && isDesktop && window.avaflowDesktop?.downloadUpdate && (
-                <button
-                  type="button"
-                  onClick={() => window.avaflowDesktop?.downloadUpdate?.()}
-                  className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-zinc-950 cursor-pointer"
-                >
-                  دانلود و نصب خودکار
-                </button>
-              )}
-              {updater.state === "downloaded" && isDesktop && (
-                <button
-                  type="button"
-                  onClick={() => window.avaflowDesktop?.installUpdate?.()}
-                  className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-zinc-950 cursor-pointer"
-                >
-                  راه‌اندازی مجدد و نصب
-                </button>
-              )}
-              {updater.releaseUrl && (
-                <a
-                  href={updater.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] px-2 py-1 text-[10.5px] text-zinc-100 hover:bg-white/[0.15]"
-                >
-                  <span>مشاهده</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{updater.message}</span>
+              <div className="flex items-center gap-1.5">
+                {updater.state === "available" && isDesktop && window.avaflowDesktop?.downloadUpdate && (
+                  <button
+                    type="button"
+                    onClick={() => window.avaflowDesktop?.downloadUpdate?.({ autoInstall: true })}
+                    className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-zinc-950 cursor-pointer"
+                  >
+                    دانلود و نصب خودکار
+                  </button>
+                )}
+                {updater.state === "downloaded" && isDesktop && (
+                  <button
+                    type="button"
+                    onClick={() => window.avaflowDesktop?.installUpdate?.()}
+                    className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[10.5px] font-semibold text-zinc-950 cursor-pointer"
+                  >
+                    راه‌اندازی مجدد و نصب
+                  </button>
+                )}
+                {updater.releaseUrl && (
+                  <a
+                    href={updater.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] px-2 py-1 text-[10.5px] text-zinc-100 hover:bg-white/[0.15]"
+                  >
+                    <span>مشاهده</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
             </div>
+            {updater.state === "downloading" && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-emerald-400 transition-all duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, Math.round(updater.percent || 0)))}%` }}
+                />
+              </div>
+            )}
           </div>
         )}
       </div>
