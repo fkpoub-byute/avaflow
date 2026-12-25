@@ -100,6 +100,13 @@ export interface DesktopNetworkStatus {
 export interface AvaFlowDesktopBridge {
   isDesktop: true;
   setIgnoreMouseEvents: (ignore: boolean) => void;
+  setWindowMode?: (cfg: {
+    mode: "idle" | "hover" | "recording" | "processing" | "quick-result" | "expanded" | "tucked" | "onboarding";
+    position?: string;
+    topXPercent?: number;
+    scale?: number;
+    hasToast?: boolean;
+  }) => void;
   setPinned?: (pinned: boolean) => void;
   setFocusable?: (focusable: boolean) => void;
   onTopEdgeHover?: (cb: () => void) => () => void;

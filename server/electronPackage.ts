@@ -71,9 +71,10 @@ const PRELOAD_CJS = `const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("avaflowDesktop", {
   isDesktop: true,
-  setIgnoreMouseEvents: (ignore) => ipcRenderer.send("overlay:ignore-mouse", Boolean(ignore)),
+  setIgnoreMouseEvents: () => {},
+  setWindowMode: (cfg) => ipcRenderer.send("overlay:set-window-mode", cfg || {}),
   setPinned: (pinned) => ipcRenderer.send("overlay:set-pinned", Boolean(pinned)),
-  setFocusable: (focusable) => ipcRenderer.send("overlay:set-focusable", Boolean(focusable)),
+  setFocusable: () => {},
   onTopEdgeHover: (cb) => {
     const listener = () => cb();
     ipcRenderer.on("overlay:top-edge-hover", listener);
@@ -1653,23 +1654,104 @@ function listDisplaysInfo() {
   }));
 }
 
+function computeTightBounds(cfg) {
+  const wa = getTargetDisplay().workArea;
+  const mode = String(cfg?.mode || "idle");
+  const pos = String(cfg?.position || "top-center");
+  const scale = Math.max(0.85, Math.min(1.25, Number(cfg?.scale || 1)));
+  const hasToast = Boolean(cfg?.hasToast);
+  const topPct =
+    typeof cfg?.topXPercent === "number"
+      ? Math.max(6, Math.min(94, cfg.topXPercent))
+      : pos === "top-left"
+        ? 12
+        : pos === "top-right"
+          ? 88
+          : 50;
+
+  let w = Math.round(284 * scale);
+  let h = Math.round(98 * scale);
+
+  if (mode === "onboarding") {
+    w = Math.min(560, wa.width - 24);
+    h = Math.min(640, wa.height - 32);
+    return {
+      x: Math.round(wa.x + (wa.width - w) / 2),
+      y: Math.round(wa.y + (wa.height - h) / 2),
+      width: w,
+      height: h,
+    };
+  }
+  if (mode === "expanded") {
+    w = Math.min(896, wa.width - 24);
+    h = Math.min(760, wa.height - 24);
+  } else if (mode === "quick-result") {
+    w = Math.min(556, wa.width - 24);
+    h = 178;
+  } else if (mode === "recording") {
+    w = Math.min(510, wa.width - 24);
+    h = 118;
+  } else if (mode === "processing") {
+    w = Math.min(468, wa.width - 24);
+    h = 114;
+  } else if (mode === "hover") {
+    w = Math.min(498, wa.width - 24);
+    h = 114;
+  } else if (mode === "tucked") {
+    w = 186;
+    h = 34;
+  }
+
+  if (hasToast && mode !== "expanded" && mode !== "tucked") {
+    h += 54;
+  }
+
+  w = Math.max(120, Math.min(w, wa.width));
+  h = Math.max(28, Math.min(h, wa.height));
+
+  let x = Math.round(wa.x + (wa.width - w) * (topPct / 100));
+  if (pos === "bottom-center") {
+    x = Math.round(wa.x + (wa.width - w) / 2);
+  }
+  x = Math.max(wa.x, Math.min(x, wa.x + wa.width - w));
+  const y = pos === "bottom-center" ? Math.round(wa.y + wa.height - h - 6) : Math.round(wa.y + 4);
+  return { x, y, width: w, height: h };
+}
+
+let lastWindowModeCfg = { mode: "idle", position: "top-center", topXPercent: 50, scale: 1, hasToast: false };
 let syncBoundsFn = null;
 
+function applyWindowMode(cfg) {
+  if (cfg && typeof cfg === "object") {
+    lastWindowModeCfg = { ...lastWindowModeCfg, ...cfg };
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const next = computeTightBounds(lastWindowModeCfg);
+  const cur = mainWindow.getBounds();
+  if (
+    Math.abs(cur.x - next.x) > 1 ||
+    Math.abs(cur.y - next.y) > 1 ||
+    Math.abs(cur.width - next.width) > 1 ||
+    Math.abs(cur.height - next.height) > 1
+  ) {
+    mainWindow.setBounds(next);
+  }
+}
+
 function createOverlayWindow() {
-  const target = getTargetDisplay();
-  const workArea = target.workArea;
   const icoPath = path.join(__dirname, "..", "build", "icon.ico");
+  const initBounds = computeTightBounds(lastWindowModeCfg);
   mainWindow = new BrowserWindow({
-    x: workArea.x,
-    y: workArea.y,
-    width: workArea.width,
-    height: Math.min(820, workArea.height),
+    x: initBounds.x,
+    y: initBounds.y,
+    width: initBounds.width,
+    height: initBounds.height,
     ...(fs.existsSync(icoPath) ? { icon: icoPath } : {}),
     transparent: true,
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
-    focusable: false,
+    focusable: true,
     resizable: false,
     movable: false,
     minimizable: false,
@@ -1688,14 +1770,13 @@ function createOverlayWindow() {
     },
   });
 
+  // Always a real native clickable & touchable window — tight bounds keep the rest of Windows 100% free!
   mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  mainWindow.setIgnoreMouseEvents(false);
 
   const syncBounds = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const wa = getTargetDisplay().workArea;
-    mainWindow.setBounds({ x: wa.x, y: wa.y, width: wa.width, height: Math.min(820, wa.height) });
+    applyWindowMode(lastWindowModeCfg);
   };
   syncBoundsFn = syncBounds;
   screen.on("display-metrics-changed", syncBounds);
@@ -1720,26 +1801,20 @@ function createOverlayWindow() {
     }
   });
   mainWindow.on("closed", () => {
-    stopIgnoreMouseWatchdog();
     stopOverlayWatchdog();
     mainWindow = null;
   });
   startOverlayWatchdog();
 }
 
-let currentIgnoreMouse = true;
 let currentPinned = true;
-let ignoreMouseWatchdog = null;
 let overlayWatchdogTimer = null;
 let lastTopEdgeEmitMs = 0;
 let lastZOrderKickMs = 0;
 let lastTrackFgMs = 0;
 
 function stopIgnoreMouseWatchdog() {
-  if (ignoreMouseWatchdog) {
-    clearInterval(ignoreMouseWatchdog);
-    ignoreMouseWatchdog = null;
-  }
+  // No-op: click-through overlay watchdogs are replaced by tight native window bounds.
 }
 
 function stopOverlayWatchdog() {
@@ -1752,6 +1827,7 @@ function stopOverlayWatchdog() {
 function revealOverlayNow(sendShowEvent) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   try {
+    applyWindowMode(lastWindowModeCfg);
     if (!mainWindow.isVisible()) mainWindow.showInactive();
     mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
     mainWindow.moveTop();
@@ -1774,83 +1850,50 @@ function startOverlayWatchdog() {
     const hiddenByRule = Boolean(s.manualPaused) || Boolean(currentHiddenByApp) || Boolean(currentHiddenByFullscreen);
     const now = Date.now();
 
-    // 1) Continuously remember the active external window (so clicking Mic with mouse STILL knows Chrome URL bar / Word / Notepad!)
-    if (process.platform === "win32" && win32WorkerReady && now - lastTrackFgMs > 950) {
+    // 1) Continuously remember the active external window (so clicking Mic still restores Chrome URL bar / Word / Notepad!)
+    if (process.platform === "win32" && win32WorkerReady && now - lastTrackFgMs > 900) {
       lastTrackFgMs = now;
       rememberForegroundWindowWin32().catch(() => {});
     }
 
     if (hiddenByRule) return;
 
-    // 2) Keep Dynamic Island visible & above normal desktop windows (never lost behind Chrome/Word!)
-    if (now - lastZOrderKickMs > 2800) {
+    // 2) Gently maintain top-most status when not actively focused (never interrupts touch/drag/typing!)
+    if (now - lastZOrderKickMs > 4000 && !mainWindow.isFocused()) {
       lastZOrderKickMs = now;
       try {
-        if (!mainWindow.isVisible()) {
-          mainWindow.showInactive();
-        }
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
         mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
-        if (currentPinned) mainWindow.moveTop();
       } catch {
         // ignore
       }
     }
 
-    // 3) Native Windows top-edge hover detector — reliably reveals the Dynamic Island even when ignoreMouseEvents is true!
-    try {
-      const pt = screen.getCursorScreenPoint();
-      const b = mainWindow.getBounds();
-      const nearTopEdge = pt.y >= b.y - 2 && pt.y <= b.y + 18;
-      const inCenterBand = pt.x >= b.x + b.width * 0.12 && pt.x <= b.x + b.width * 0.88;
-      if (nearTopEdge && inCenterBand && now - lastTopEdgeEmitMs > 320) {
-        lastTopEdgeEmitMs = now;
-        if (!mainWindow.isVisible()) mainWindow.showInactive();
-        mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
-        mainWindow.moveTop();
-        mainWindow.webContents.send("overlay:top-edge-hover");
-        if (currentIgnoreMouse) {
-          applyIgnoreMouse(false);
-        }
-      }
-    } catch {
-      // ignore transient display query errors
-    }
-  }, 150);
-}
-
-function applyIgnoreMouse(ignore) {
-  const next = Boolean(ignore);
-  currentIgnoreMouse = next;
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    stopIgnoreMouseWatchdog();
-    return;
-  }
-  mainWindow.setIgnoreMouseEvents(next, { forward: true });
-  if (next) {
-    stopIgnoreMouseWatchdog();
-  } else if (!ignoreMouseWatchdog) {
-    ignoreMouseWatchdog = setInterval(() => {
-      if (!mainWindow || mainWindow.isDestroyed() || currentIgnoreMouse) {
-        stopIgnoreMouseWatchdog();
-        return;
-      }
+    // 3) ONLY when tucked, reveal if cursor enters the tiny tucked handle window (never locks the rest of the screen!)
+    if (lastWindowModeCfg.mode === "tucked") {
       try {
         const pt = screen.getCursorScreenPoint();
         const b = mainWindow.getBounds();
-        const inside =
-          pt.x >= b.x - 4 &&
-          pt.x <= b.x + b.width + 4 &&
-          pt.y >= b.y - 4 &&
-          pt.y <= b.y + b.height + 4;
-        if (!inside) {
-          currentIgnoreMouse = true;
-          mainWindow.setIgnoreMouseEvents(true, { forward: true });
-          stopIgnoreMouseWatchdog();
+        const insideHandle =
+          pt.x >= b.x - 10 &&
+          pt.x <= b.x + b.width + 10 &&
+          pt.y >= b.y - 6 &&
+          pt.y <= b.y + b.height + 10;
+        if (insideHandle && now - lastTopEdgeEmitMs > 300) {
+          lastTopEdgeEmitMs = now;
+          mainWindow.webContents.send("overlay:top-edge-hover");
         }
       } catch {
         // ignore transient display query errors
       }
-    }, 220);
+    }
+  }, 180);
+}
+
+function applyIgnoreMouse() {
+  // Always keep our tight native window clickable and touchable!
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.setIgnoreMouseEvents(false); } catch {}
   }
 }
 
@@ -2057,8 +2100,12 @@ function setupTray() {
 }
 
 function registerIpcHandlers() {
-  ipcMain.on("overlay:ignore-mouse", (_event, ignore) => {
-    applyIgnoreMouse(ignore);
+  ipcMain.on("overlay:ignore-mouse", () => {
+    applyIgnoreMouse();
+  });
+
+  ipcMain.on("overlay:set-window-mode", (_event, cfg) => {
+    applyWindowMode(cfg);
   });
 
   ipcMain.on("overlay:set-pinned", (_event, pinned) => {
@@ -2069,19 +2116,8 @@ function registerIpcHandlers() {
     if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
   });
 
-  ipcMain.on("overlay:set-focusable", (_event, focusable) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    try {
-      const next = Boolean(focusable);
-      if (typeof mainWindow.setFocusable === "function") {
-        mainWindow.setFocusable(next);
-      }
-      if (!next && mainWindow.isFocused()) {
-        mainWindow.blur();
-      }
-    } catch {
-      // ignore
-    }
+  ipcMain.on("overlay:set-focusable", () => {
+    // No-op: window stays normally focusable for reliable Windows mouse & touch input.
   });
 
   ipcMain.handle("system:copy-text", async (_event, text) => {

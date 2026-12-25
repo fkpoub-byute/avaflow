@@ -131,6 +131,8 @@ interface DynamicIslandProps {
   onToggleFocusPause: () => void;
   onResetFocus: () => void;
   onOpenOnboarding: () => void;
+  isDesktopOverlay?: boolean;
+  onboardingOpen?: boolean;
 }
 
 const TABS: { id: IslandTab; label: string; icon: typeof Mic }[] = [
@@ -168,6 +170,8 @@ export function DynamicIsland(props: DynamicIslandProps) {
     onCancelRecord,
     onUploadFile,
     onHoverChange,
+    isDesktopOverlay = false,
+    onboardingOpen = false,
   } = props;
 
   const [hovered, setHovered] = useState(false);
@@ -625,15 +629,19 @@ export function DynamicIsland(props: DynamicIslandProps) {
           : appearance.position === "top-right"
             ? 88
             : 50;
-    dragStartRef.current = { clientX: e.clientX, startPct };
+    dragStartRef.current = { clientX: isDesktopOverlay ? e.screenX : e.clientX, startPct };
     setDraggingTop(true);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const handleDragPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.clientX;
-    const vw = Math.max(window.innerWidth, 320);
+    const curX = isDesktopOverlay ? e.screenX : e.clientX;
+    const dx = curX - dragStartRef.current.clientX;
+    const vw = Math.max(
+      isDesktopOverlay ? (window.screen?.availWidth || window.innerWidth) : window.innerWidth,
+      320,
+    );
     let nextPct = dragStartRef.current.startPct + (dx / vw) * 100;
     // Soft magnetic snap to center / edges
     if (Math.abs(nextPct - 50) < 3) nextPct = 50;
@@ -666,20 +674,26 @@ export function DynamicIsland(props: DynamicIslandProps) {
           ? 88
           : 50;
   // Smooth horizontal offset using flex alignment fallback when expanded full width
-  const topJustifyStyle: React.CSSProperties | undefined = isTopBar
-    ? {
-        position: "fixed",
-        top: 20,
-        left: `${resolvedTopPct}%`,
-        transform: `translateX(${-resolvedTopPct}%)`,
-        maxWidth: "calc(100vw - 24px)",
-        transition: draggingTop ? "none" : "left 180ms ease-out, transform 180ms ease-out",
-      }
-    : undefined;
+  const topJustifyStyle: React.CSSProperties | undefined = isDesktopOverlay
+    ? undefined
+    : isTopBar
+      ? {
+          position: "fixed",
+          top: 20,
+          left: `${resolvedTopPct}%`,
+          transform: `translateX(${-resolvedTopPct}%)`,
+          maxWidth: "calc(100vw - 24px)",
+          transition: draggingTop ? "none" : "left 180ms ease-out, transform 180ms ease-out",
+        }
+      : undefined;
 
-  const positionClass = isTopBar
-    ? "items-start justify-center"
-    : "items-end justify-center pb-8 px-4";
+  const positionClass = isDesktopOverlay
+    ? isTopBar
+      ? "items-start justify-center pt-2 px-3"
+      : "items-end justify-center pb-2 px-3"
+    : isTopBar
+      ? "items-start justify-center"
+      : "items-end justify-center pb-8 px-4";
 
   const isHoverPeek =
     !expanded &&
@@ -691,6 +705,49 @@ export function DynamicIsland(props: DynamicIslandProps) {
     appearance.hoverToExpand;
   const isCompactIdle =
     !expanded && !isRecording && !isProcessing && !showQuickResult && !isHoverPeek;
+
+  // Sync tight native window size & position on Windows desktop (100% real mouse + touch, zero blocking overlay!)
+  useEffect(() => {
+    if (!isDesktopOverlay || onboardingOpen) return;
+    const setMode = window.avaflowDesktop?.setWindowMode;
+    if (!setMode) return;
+    const mode = isTucked
+      ? "tucked"
+      : expanded
+        ? "expanded"
+        : isRecording
+          ? "recording"
+          : isProcessing
+            ? "processing"
+            : showQuickResult
+              ? "quick-result"
+              : isHoverPeek
+                ? "hover"
+                : "idle";
+    setMode({
+      mode,
+      position: appearance.position,
+      topXPercent: resolvedTopPct,
+      scale: scaleFactor,
+      hasToast: Boolean(props.toastMessage),
+    });
+  }, [
+    isDesktopOverlay,
+    onboardingOpen,
+    isTucked,
+    expanded,
+    isRecording,
+    isProcessing,
+    showQuickResult,
+    isHoverPeek,
+    appearance.position,
+    resolvedTopPct,
+    scaleFactor,
+    props.toastMessage,
+  ]);
+
+  // On desktop, when the centered onboarding wizard owns the tight window, hide the top capsule cleanly
+  if (isDesktopOverlay && onboardingOpen) return null;
 
   const engineBadge = getActiveEngineBadge(props.engineConfig);
   const badgeDotColor =
@@ -747,7 +804,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
         appearance.position === "bottom-center" ? "bottom-0" : "top-0"
       } ${positionClass}`}
     >
-      {/* Sleek compact edge dwell sensor zone — active ONLY while tucked so it never blocks page clicks */}
+      {/* Sleek compact edge dwell sensor zone — active ONLY while tucked */}
       {isRetractable && isTucked && (
         <div
           ref={sensorRef}
@@ -762,7 +819,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
           }}
           aria-label="نوار باز کردن آوا فلو"
           style={
-            isTopBar
+            !isDesktopOverlay && isTopBar
               ? {
                   left: `${resolvedTopPct}%`,
                   transform: `translateX(${-resolvedTopPct}%)`,
@@ -770,18 +827,20 @@ export function DynamicIsland(props: DynamicIslandProps) {
               : undefined
           }
           className={`pointer-events-auto fixed z-50 flex justify-center cursor-pointer transition-opacity duration-200 ${
-            appearance.position === "bottom-center"
-              ? "left-1/2 -translate-x-1/2 bottom-0 items-end h-7 w-48 pb-1"
-              : "top-0 items-start h-7 w-48 pt-1"
+            isDesktopOverlay
+              ? "inset-0 items-center"
+              : appearance.position === "bottom-center"
+                ? "left-1/2 -translate-x-1/2 bottom-0 items-end h-7 w-48 pb-1"
+                : "top-0 items-start h-7 w-48 pt-1"
           }`}
         >
-          <div className="relative flex h-2.5 w-36 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-[#06070A]/92 shadow-[0_4px_16px_rgba(0,0,0,0.6)]">
+          <div className="relative flex h-3 w-36 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-[#06070A]/95 shadow-[0_4px_16px_rgba(0,0,0,0.6)]">
             <div
-              className="h-1 rounded-full transition-all ease-out"
+              className="h-1.5 rounded-full transition-all ease-out"
               style={{
                 backgroundColor: accent,
-                width: dwellActive ? "92%" : "44%",
-                opacity: dwellActive ? 1 : 0.9,
+                width: dwellActive ? "92%" : "48%",
+                opacity: dwellActive ? 1 : 0.92,
                 boxShadow: `0 0 10px ${accent}`,
                 transitionDuration: dwellActive
                   ? `${Math.max(120, appearance.hoverOpenDelayMs)}ms`
@@ -792,16 +851,23 @@ export function DynamicIsland(props: DynamicIslandProps) {
         </div>
       )}
 
+      {!(isDesktopOverlay && isTucked) && (
       <div
         style={{
           ...topJustifyStyle,
           ...(isTopBar && expanded
-            ? { width: "min(890px, calc(100vw - 24px))" }
+            ? { width: "min(866px, calc(100vw - 24px))" }
             : isTopBar
               ? { width: "fit-content" }
               : {}),
         }}
-        className={`pointer-events-none z-40 ${isTopBar ? "max-w-[calc(100vw-24px)]" : "relative w-full flex justify-center"}`}
+        className={`pointer-events-none z-40 ${
+          isDesktopOverlay
+            ? "relative mx-auto max-w-[calc(100vw-16px)] flex justify-center"
+            : isTopBar
+              ? "max-w-[calc(100vw-24px)]"
+              : "relative w-full flex justify-center"
+        }`}
       >
         <div
           ref={islandShellRef}
@@ -885,7 +951,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
 
         {/* In-island non-blocking toast notification */}
         {props.toastMessage && (
-          <div className="pointer-events-none fixed left-1/2 top-24 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#0A0C12]/95 px-4 py-1.5 text-xs text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md animate-panel-in whitespace-nowrap">
+          <div
+            className={`pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-[#0A0C12]/95 px-4 py-1.5 text-xs text-zinc-100 shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md animate-panel-in whitespace-nowrap ${
+              isDesktopOverlay && !expanded ? "bottom-1.5" : "top-24"
+            }`}
+          >
             {props.toastMessage}
           </div>
         )}
@@ -1437,6 +1507,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
         )}
       </div>
       </div>
+      )}
     </div>
   );
 }

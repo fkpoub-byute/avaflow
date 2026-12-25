@@ -1192,42 +1192,13 @@ export default function App() {
     window.avaflowDesktop?.setPinned?.(pinned);
   }, [pinned]);
 
-  // Keep overlay non-focusable when collapsed so clicking Mic NEVER steals focus from Chrome URL bar / Word / Notepad!
+  // On desktop, give the centered Onboarding Wizard its own tight clickable/touchable window
   useEffect(() => {
-    const needsKeyboardFocus = expanded || onboardingOpen || paletteOpen;
-    window.avaflowDesktop?.setFocusable?.(needsKeyboardFocus);
-  }, [expanded, onboardingOpen, paletteOpen]);
+    if (!isDesktopOverlay || !onboardingOpen) return;
+    window.avaflowDesktop?.setWindowMode?.({ mode: "onboarding" });
+  }, [isDesktopOverlay, onboardingOpen]);
 
-  // Keep transparent overlay click-through except when interacting with Island or open modals
-  useEffect(() => {
-    const bridge = window.avaflowDesktop;
-    if (!bridge) return;
-    if (
-      expanded ||
-      isHoveringIsland ||
-      isRecording ||
-      isProcessing ||
-      showQuickResult ||
-      dragActive ||
-      onboardingOpen ||
-      paletteOpen
-    ) {
-      bridge.setIgnoreMouseEvents(false);
-    } else {
-      bridge.setIgnoreMouseEvents(true);
-    }
-  }, [
-    expanded,
-    isHoveringIsland,
-    isRecording,
-    isProcessing,
-    showQuickResult,
-    dragActive,
-    onboardingOpen,
-    paletteOpen,
-  ]);
-
-  // Extra safety: never leave overlay click-blocking or drag backdrop stuck on blur/dragend/unmount
+  // Extra safety: clear transient drag backdrop on blur/dragend
   useEffect(() => {
     const onBlur = () => {
       setDragActive(false);
@@ -1239,7 +1210,6 @@ export default function App() {
     return () => {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("dragend", onDragEnd);
-      window.avaflowDesktop?.setIgnoreMouseEvents(true);
     };
   }, []);
 
@@ -1697,6 +1667,8 @@ export default function App() {
         onToggleFocusPause={handleToggleFocusPause}
         onResetFocus={handleResetFocus}
         onOpenOnboarding={() => setOnboardingOpen(true)}
+        isDesktopOverlay={isDesktopOverlay}
+        onboardingOpen={onboardingOpen}
       />
 
       {/* Editorial Landing Page & Illustrated Guide (hidden when running as native transparent Windows app) */}
@@ -1771,6 +1743,7 @@ export default function App() {
       {/* First-run 3-step Onboarding Wizard */}
       <OnboardingModal
         open={onboardingOpen}
+        isDesktopOverlay={isDesktopOverlay}
         appearance={appearance}
         engineConfig={engineConfig}
         onAppearanceChange={handleAppearanceChange}
