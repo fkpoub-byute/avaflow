@@ -271,7 +271,7 @@ export function StudioTab({
               onAppearanceChange({ autoTypeEnabled: next });
               onNotify(next ? "تایپ مستقیم در Word و برنامه‌های فعال روشن شد" : "تایپ مستقیم غیرفعال شد");
             }}
-            title="هنگام استفاده از نسخه دسکتاپ، متن بلافاصله در Word یا برنامه فعال تایپ می‌شود"
+            title="هنگام استفاده از نسخه دسکتاپ، متن بلافاصله در Word، Chrome یا PowerPoint تایپ می‌شود"
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
               (appearance.autoTypeEnabled ?? true)
                 ? "bg-emerald-500/20 border-emerald-400/35 text-emerald-100"
@@ -280,6 +280,27 @@ export function StudioTab({
           >
             <Keyboard className="h-3 w-3" />
             <span>تایپ مستقیم: {(appearance.autoTypeEnabled ?? true) ? "روشن" : "خاموش"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !(appearance.liveStreamInjectEnabled ?? true);
+              onAppearanceChange({ liveStreamInjectEnabled: next });
+              onNotify(
+                next
+                  ? "تزریق زنده حین صحبت روشن شد (بدون معطلی برای توقف یا تصحیح)"
+                  : "تزریق زنده خاموش شد؛ متن پس از توقف ضبط ارسال می‌شود",
+              );
+            }}
+            title="هنگام صحبت کردن، متن در لحظه تبدیل و مستقیم به برنامه فعال تزریق می‌شود"
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              (appearance.liveStreamInjectEnabled ?? true)
+                ? "bg-sky-500/20 border-sky-400/35 text-sky-100"
+                : "bg-white/[0.04] border-white/[0.08] text-zinc-400"
+            }`}
+          >
+            <span>تزریق زنده: {(appearance.liveStreamInjectEnabled ?? true) ? "روشن" : "خاموش"}</span>
           </button>
 
           <button

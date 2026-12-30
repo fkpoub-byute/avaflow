@@ -6,7 +6,7 @@ const PACKAGE_JSON = JSON.stringify(
   {
     name: "avaflow-desktop",
     productName: "AvaFlow",
-    version: "3.0.1",
+    version: "3.1.0",
     description: "Ava Flow (آوا فلو) Dynamic Island Speech-to-Text for Windows",
     main: "electron/main.cjs",
     scripts: {
@@ -225,7 +225,7 @@ const path = require("path");
 const os = require("os");
 const { execFile, execFileSync, spawn } = require("child_process");
 
-const APP_VERSION = "3.0.1";
+const APP_VERSION = "3.1.0";
 const GITHUB_OWNER = "fkpoub-byute";
 const GITHUB_REPO = "avaflow";
 const GITHUB_FALLBACK_REPO = "avaflow-releases";
@@ -1188,7 +1188,7 @@ function fetchJsonText(url) {
       url,
       {
         headers: {
-          "User-Agent": "AvaFlow-Desktop/3.0.1",
+          "User-Agent": "AvaFlow-Desktop/" + APP_VERSION,
           Accept: "application/vnd.github+json",
         },
         timeout: 12000,
@@ -2732,106 +2732,143 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle("system:type-text", async (_event, payload) => {
-    try {
-      const rawText = String(payload?.text || "");
-      if (!rawText.trim()) return { ok: false, error: "متنی برای تایپ وجود ندارد." };
-      const restoreClipboard = payload?.restoreClipboard !== false;
-      const requestedMode = String(payload?.mode || "auto");
-      const finalText = payload?.trailingSpace ? rawText.trimEnd() + " " : rawText;
+    return enqueueInject(async () => {
+      try {
+        const rawText = String(payload?.text || "");
+        if (!rawText.trim()) return { ok: false, error: "متنی برای تایپ وجود ندارد." };
+        const liveStream = Boolean(payload?.liveStream);
+        const skipFocusWait = Boolean(payload?.skipFocusWait || liveStream);
+        const restoreClipboard = liveStream ? false : payload?.restoreClipboard !== false;
+        const requestedMode = String(payload?.mode || "auto");
+        const finalText = payload?.trailingSpace ? rawText.trimEnd() + " " : rawText;
 
-      // Capture BOTH previous text and image so user clipboard is never destroyed
-      let prevText = "";
-      let prevImage = null;
-      let hadImage = false;
-      if (restoreClipboard) {
-        try {
-          const img = clipboard.readImage();
-          if (img && !img.isEmpty()) {
-            prevImage = img;
-            hadImage = true;
-          } else {
-            prevText = clipboard.readText();
+        // Ensure our transparent overlay never keeps focus (only blur if actually focused)
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
+          mainWindow.blur();
+        }
+
+        if (process.platform === "win32") {
+          // Ultra-fast zero-clipboard streaming path for live dictation (Word, PowerPoint, Chrome, Notepad, Telegram, VS Code)
+          if (liveStream && requestedMode !== "paste" && finalText.length <= 240) {
+            const fastRes = await injectTextWin32({
+              targetHwnd: lastExternalHwnd,
+              text: finalText,
+              mode: "unicode-fast",
+              fast: true,
+              skipFocusWait,
+            });
+            if (fastRes.ok) {
+              return {
+                ok: true,
+                method: fastRes.method || "win32-unicode-fast",
+                targetTitle: fastRes.targetTitle || lastExternalTitle || "",
+                targetProcess: fastRes.targetProcess || "",
+                sentCount: Number(fastRes.sentCount || 0),
+              };
+            }
+            if (fastRes.uipiBlocked) {
+              try { clipboard.writeText(finalText); } catch {}
+              logEvent("warn", "UIPI blocked live injection into elevated window: " + (fastRes.targetProcess || fastRes.targetTitle || ""));
+              return {
+                ok: false,
+                uipiBlocked: true,
+                targetTitle: fastRes.targetTitle || lastExternalTitle || "",
+                targetProcess: fastRes.targetProcess || "",
+                error: "پنجره مقصد با دسترسی Administrator باز است؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
+              };
+            }
+            // Fall through to clipboard paste only if unicode-fast could not send keystrokes
           }
-        } catch {
-          prevText = "";
-        }
-      }
 
-      // Ensure our transparent overlay never keeps focus
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
-        mainWindow.blur();
-      }
-
-      if (process.platform === "win32") {
-        let clipOk = false;
-        try {
-          clipboard.writeText(finalText);
-          clipOk = clipboard.readText() === finalText;
-        } catch {
-          clipOk = false;
-        }
-
-        const useUnicode = requestedMode === "unicode" || (!clipOk && finalText.length <= 400);
-        const result = await injectTextWin32({
-          targetHwnd: lastExternalHwnd,
-          text: finalText,
-          mode: useUnicode ? "unicode" : "paste",
-        });
-
-        // Restore previous clipboard ONLY when paste actually succeeded (keep text safely in clipboard on failure!)
-        if (restoreClipboard && clipOk && !useUnicode && result.ok) {
-          setTimeout(() => {
+          // Capture previous text/image only when restoring clipboard (skipped in liveStream mode for speed)
+          let prevText = "";
+          let prevImage = null;
+          let hadImage = false;
+          if (restoreClipboard) {
             try {
-              if (clipboard.readText() === finalText) {
-                if (hadImage && prevImage) {
-                  clipboard.writeImage(prevImage);
-                } else {
-                  clipboard.writeText(prevText);
-                }
+              const img = clipboard.readImage();
+              if (img && !img.isEmpty()) {
+                prevImage = img;
+                hadImage = true;
+              } else {
+                prevText = clipboard.readText();
               }
             } catch {
-              // ignore clipboard restore race
+              prevText = "";
             }
-          }, 1800);
-        }
+          }
 
-        if (result.uipiBlocked) {
-          // Keep text in clipboard so user can manually Ctrl+V into the elevated window
-          logEvent("warn", "UIPI blocked injection into elevated window: " + (result.targetProcess || result.targetTitle || ""));
+          let clipOk = false;
+          try {
+            clipboard.writeText(finalText);
+            clipOk = clipboard.readText() === finalText;
+          } catch {
+            clipOk = false;
+          }
+
+          const useUnicode = requestedMode === "unicode" || (!clipOk && finalText.length <= 400);
+          const result = await injectTextWin32({
+            targetHwnd: lastExternalHwnd,
+            text: finalText,
+            mode: useUnicode ? "unicode" : "paste",
+            fast: liveStream,
+            skipFocusWait,
+          });
+
+          // Restore previous clipboard ONLY when paste succeeded and not in live stream mode
+          if (restoreClipboard && clipOk && !useUnicode && result.ok) {
+            setTimeout(() => {
+              try {
+                if (clipboard.readText() === finalText) {
+                  if (hadImage && prevImage) {
+                    clipboard.writeImage(prevImage);
+                  } else {
+                    clipboard.writeText(prevText);
+                  }
+                }
+              } catch {
+                // ignore clipboard restore race
+              }
+            }, 900);
+          }
+
+          if (result.uipiBlocked) {
+            logEvent("warn", "UIPI blocked injection into elevated window: " + (result.targetProcess || result.targetTitle || ""));
+            return {
+              ok: false,
+              uipiBlocked: true,
+              targetTitle: result.targetTitle || lastExternalTitle || "",
+              targetProcess: result.targetProcess || "",
+              error: "پنجره مقصد با دسترسی Administrator باز است؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
+            };
+          }
+
+          if (!result.ok) {
+            return {
+              ok: false,
+              targetTitle: result.targetTitle || lastExternalTitle || "",
+              targetProcess: result.targetProcess || "",
+              error: result.error || "تزریق خودکار انجام نشد؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
+            };
+          }
+
           return {
-            ok: false,
-            uipiBlocked: true,
+            ok: true,
+            method: result.method || "win32-sendinput",
             targetTitle: result.targetTitle || lastExternalTitle || "",
             targetProcess: result.targetProcess || "",
-            error: "پنجره مقصد با دسترسی Administrator باز است؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
+            sentCount: Number(result.sentCount || 0),
           };
         }
 
-        if (!result.ok) {
-          return {
-            ok: false,
-            targetTitle: result.targetTitle || lastExternalTitle || "",
-            targetProcess: result.targetProcess || "",
-            error: result.error || "تزریق خودکار انجام نشد؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید).",
-          };
-        }
-
-        return {
-          ok: true,
-          method: result.method || "win32-sendinput",
-          targetTitle: result.targetTitle || lastExternalTitle || "",
-          targetProcess: result.targetProcess || "",
-          sentCount: Number(result.sentCount || 0),
-        };
+        clipboard.writeText(finalText);
+        return { ok: true, method: "clipboard-only" };
+      } catch (err) {
+        const msg = String(err?.message || err);
+        logEvent("error", "Auto-type failed: " + msg);
+        return { ok: false, error: "خطا در تزریق خودکار متن: " + msg };
       }
-
-      clipboard.writeText(finalText);
-      return { ok: true, method: "clipboard-only" };
-    } catch (err) {
-      const msg = String(err?.message || err);
-      logEvent("error", "Auto-type failed: " + msg);
-      return { ok: false, error: "خطا در تزریق خودکار متن: " + msg };
-    }
+    });
   });
 
   // ===== Game Mode / App Exclusion & Fullscreen Rules =====
@@ -2882,7 +2919,7 @@ function registerIpcHandlers() {
   ipcMain.on("app:quit", () => app.quit());
 }
 
-// ===== Persistent Low-Latency Win32 Injector Worker =====
+// ===== Persistent Ultra-Low-Latency Win32 Injector Worker (v3: unicode-fast + FIFO queue) =====
 let lastExternalHwnd = 0;
 let lastExternalTitle = "";
 let win32Worker = null;
@@ -2890,6 +2927,14 @@ let win32WorkerReady = false;
 let win32WorkerBuf = "";
 let win32ReqSeq = 0;
 const win32Pending = new Map();
+let injectQueue = Promise.resolve();
+let autoUpdateWatchTimer = null;
+
+function enqueueInject(fn) {
+  const next = injectQueue.then(fn, fn);
+  injectQueue = next.catch(() => {});
+  return next;
+}
 
 function stopWin32Worker() {
   if (win32Worker) {
@@ -2911,7 +2956,7 @@ function stopWin32Worker() {
 }
 
 function buildWin32WorkerScript() {
-  const dllCachePath = path.join(CONFIG_DIR, "ava-injector-v2.dll").replace(/'/g, "''");
+  const dllCachePath = path.join(CONFIG_DIR, "ava-injector-v3.dll").replace(/'/g, "''");
   return [
     "[Console]::InputEncoding = [System.Text.Encoding]::UTF8",
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
@@ -3086,13 +3131,18 @@ function buildWin32WorkerScript() {
     "    bool selfElev = IsProcessElevated((uint)ownPid);",
     "    bool tgtElev = IsProcessElevated(tgtPid);",
     "    if (tgtElev && !selfElev) return \\"UIPI|\\" + proc + \\"|\\" + title + \\"|0|0|\\" + Marshal.SizeOf(typeof(INPUT));",
-    "    bool focused = ForceFocus(h);",
-    "    ReleaseMods();",
-    "    Thread.Sleep(focused ? 65 : 95);",
+    "    bool isFastUni = (mode == \\"unicode-fast\\");",
+    "    bool alreadyFocused = (GetForegroundWindow() == h);",
+    "    bool focused = alreadyFocused;",
+    "    if (!isFastUni || !alreadyFocused) {",
+    "      focused = alreadyFocused ? true : ForceFocus(h);",
+    "      if (!isFastUni) { ReleaseMods(); Thread.Sleep(focused ? 20 : 50); }",
+    "      else if (!alreadyFocused) { Thread.Sleep(focused ? 16 : 36); }",
+    "    }",
     "    int cbSize = Marshal.SizeOf(typeof(INPUT));",
     "    uint sent = 0;",
     "    string usedMethod = \\"win32-sendinput\\";",
-    "    if (mode == \\"unicode\\" && !string.IsNullOrEmpty(textB64)) {",
+    "    if ((mode == \\"unicode\\" || isFastUni) && !string.IsNullOrEmpty(textB64)) {",
     "      string txt = Encoding.UTF8.GetString(Convert.FromBase64String(textB64));",
     "      List<INPUT> uni = new List<INPUT>(txt.Length * 2);",
     "      for (int i = 0; i < txt.Length; i++) {",
@@ -3101,35 +3151,37 @@ function buildWin32WorkerScript() {
     "        if (c == (char)10) { uni.Add(VkInput(0x0D, false, false)); uni.Add(VkInput(0x0D, true, false)); }",
     "        else { uni.Add(UniInput((ushort)c, false)); uni.Add(UniInput((ushort)c, true)); }",
     "      }",
-    "      for (int offset = 0; offset < uni.Count; offset += 64) {",
-    "        int count = Math.Min(64, uni.Count - offset);",
+    "      int batchCap = isFastUni ? 128 : 64;",
+    "      for (int offset = 0; offset < uni.Count; offset += batchCap) {",
+    "        int count = Math.Min(batchCap, uni.Count - offset);",
     "        INPUT[] batch = new INPUT[count];",
     "        uni.CopyTo(offset, batch, 0, count);",
     "        sent += SendInput((uint)count, batch, cbSize);",
-    "        if (offset + 64 < uni.Count) Thread.Sleep(8);",
+    "        if (offset + batchCap < uni.Count && uni.Count > 256) Thread.Sleep(2);",
     "      }",
-    "      usedMethod = \\"win32-unicode\\";",
+    "      if (sent == 0 && isFastUni) return \\"UNI0|\\" + proc + \\"|\\" + title + \\"|0|unicode-zero|\\" + cbSize;",
+    "      usedMethod = isFastUni ? \\"win32-unicode-fast\\" : \\"win32-unicode\\";",
     "    } else {",
     "      bool isWinTerm = cls == \\"CASCADIA_HOSTING_WINDOW_CLASS\\" || proc.Equals(\\"WindowsTerminal\\", StringComparison.OrdinalIgnoreCase);",
     "      if (isWinTerm) {",
-    "        sent = SendChord(new ushort[] { 0x11, 0x10, 0x56 }, new bool[] { false, false, false }, cbSize, 24);",
+    "        sent = SendChord(new ushort[] { 0x11, 0x10, 0x56 }, new bool[] { false, false, false }, cbSize, 14);",
     "        usedMethod = \\"win32-terminal-paste\\";",
     "      } else {",
-    "        sent = SendChord(new ushort[] { 0x11, 0x56 }, new bool[] { false, false }, cbSize, 22);",
+    "        sent = SendChord(new ushort[] { 0x11, 0x56 }, new bool[] { false, false }, cbSize, 12);",
     "        usedMethod = \\"win32-ctrl-v\\";",
     "      }",
     "      if (sent < (uint)(isWinTerm ? 6 : 4)) {",
-    "        uint shiftIns = SendChord(new ushort[] { 0x10, 0x2D }, new bool[] { false, true }, cbSize, 24);",
+    "        uint shiftIns = SendChord(new ushort[] { 0x10, 0x2D }, new bool[] { false, true }, cbSize, 14);",
     "        if (shiftIns > 0) { sent = shiftIns; usedMethod = \\"win32-shift-insert\\"; }",
     "      }",
     "      if (sent == 0) {",
     "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), 0, UIntPtr.Zero);",
     "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 0, UIntPtr.Zero);",
-    "        Thread.Sleep(24);",
+    "        Thread.Sleep(14);",
     "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), 0, UIntPtr.Zero);",
-    "        Thread.Sleep(24);",
+    "        Thread.Sleep(14);",
     "        keybd_event(0x56, (byte)MapVirtualKey(0x56, 0), KEYEVENTF_KEYUP, UIntPtr.Zero);",
-    "        Thread.Sleep(18);",
+    "        Thread.Sleep(12);",
     "        if (isWinTerm) keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), KEYEVENTF_KEYUP, UIntPtr.Zero);",
     "        keybd_event(0x11, (byte)MapVirtualKey(0x11, 0), KEYEVENTF_KEYUP, UIntPtr.Zero);",
     "        sent = isWinTerm ? 6 : 4; usedMethod = \\"win32-keybd-fallback\\";",
@@ -3326,10 +3378,10 @@ function waitForWin32Ready(timeoutMs = 18000) {
   });
 }
 
-function sendWin32Command(payload, timeoutMs = 6500) {
+function sendWin32Command(payload, timeoutMs = 6500, readyWaitMs = 18000) {
   return new Promise((resolve) => {
     const run = async () => {
-      const ready = await waitForWin32Ready(18000);
+      const ready = await waitForWin32Ready(readyWaitMs);
       const child = ensureWin32Worker();
       if (!ready || !child || !child.stdin || child.stdin.destroyed) {
         return resolve({ ok: false, error: "worker-not-ready" });
@@ -3384,9 +3436,10 @@ async function rememberForegroundWindowWin32() {
   return { hwnd: lastExternalHwnd, title: lastExternalTitle };
 }
 
-async function injectTextWin32({ targetHwnd, text, mode }) {
+async function injectTextWin32({ targetHwnd, text, mode, fast, skipFocusWait }) {
   if (process.platform !== "win32") return { ok: false, error: "Only supported on Windows" };
-  const textB64 = mode === "unicode" ? Buffer.from(String(text || ""), "utf8").toString("base64") : "";
+  const isUni = mode === "unicode" || mode === "unicode-fast";
+  const textB64 = isUni ? Buffer.from(String(text || ""), "utf8").toString("base64") : "";
   const resp = await sendWin32Command(
     {
       op: "inject",
@@ -3395,10 +3448,13 @@ async function injectTextWin32({ targetHwnd, text, mode }) {
       mode: mode || "paste",
       textB64,
     },
-    7500,
+    fast ? 2500 : 7500,
+    skipFocusWait ? 1200 : 12000,
   );
   if (!resp || !resp.ok || !resp.raw) {
-    // Immediate fallback so text is still pasted even if the worker DLL is still warming up
+    if (mode === "unicode-fast") {
+      return { ok: false, error: resp?.error || "unicode-fast-failed" };
+    }
     const pasted = await directSendCtrlVFallbackWin32();
     if (pasted) {
       logEvent("info", "Direct WScript Ctrl+V fallback succeeded");
@@ -3415,7 +3471,13 @@ async function injectTextWin32({ targetHwnd, text, mode }) {
   if (status === "UIPI") {
     return { ok: false, uipiBlocked: true, targetProcess, targetTitle };
   }
+  if (status === "UNI0") {
+    return { ok: false, targetProcess, targetTitle, error: "unicode-zero" };
+  }
   if (status === "ERR") {
+    if (mode === "unicode-fast") {
+      return { ok: false, targetProcess, targetTitle, error: "no-target" };
+    }
     const pasted = await directSendCtrlVFallbackWin32();
     if (pasted) {
       return { ok: true, targetProcess, targetTitle: lastExternalTitle || "", sentCount: 1, method: "wscript-ctrl-v-fallback" };
@@ -4104,6 +4166,13 @@ app.whenReady().then(async () => {
     setTimeout(() => {
       checkForUpdatesNow().catch(() => {});
     }, 6500);
+    if (!autoUpdateWatchTimer) {
+      autoUpdateWatchTimer = setInterval(() => {
+        if (readSettings().autoUpdateEnabled !== false) {
+          checkForUpdatesNow().catch(() => {});
+        }
+      }, 4 * 60 * 60 * 1000);
+    }
   }
 });
 
@@ -4111,6 +4180,10 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopIgnoreMouseWatchdog();
   stopOverlayWatchdog();
+  if (autoUpdateWatchTimer) {
+    clearInterval(autoUpdateWatchTimer);
+    autoUpdateWatchTimer = null;
+  }
   if (rulesWatchTimer) {
     clearInterval(rulesWatchTimer);
     rulesWatchTimer = null;
@@ -4232,23 +4305,21 @@ if not exist "node_modules\\electron" (
 start "" cmd /c "npm start"
 `;
 
-const README_FA = `آوا فلو (Ava Flow Desktop v3.0.1) - نسخه دسکتاپ تجاری ویندوز
+const README_FA = `آوا فلو (Ava Flow Desktop v3.1.0) - نسخه دسکتاپ تجاری ویندوز
 ================================================================
 
-ویژگی‌های نسخه ۳.۰.۱:
-- حذف تب «به‌زودی» و پاک‌سازی یادداشت‌های داخلی توسعه‌دهنده از رابط کاربری
-- افزودن تأییدیه و پیام دلیل هنگام شارژ/تعدیل دستی کاربران + اعلان داخل حساب و امکان لغو مستقل هر شارژ
-- سوالات متداول جامع (۱۶ سوال دسته‌بندی‌شده) با مدیریت و به‌روزرسانی لحظه‌ای از پنل ادمین
-- رفع پایداری راه‌اندازی خودکار در ویندوز (همگام‌سازی رجیستری Run + بررسی مجدد هنگام بوت)
-- افزایش محسوس سرعت تبدیل صوت به متن لوکال (whisper.cpp چند‌هسته‌ای) و ابری + تشخیص هوشمند فارسی-انگلیسی
-- بسته‌های زمانی دائمی بدون تاریخ انقضا (دقیقه/ثانیه واقعی)، کد تخفیف و پنل مدیریت
-- آپدیت خودکار از مخزن GitHub (https://github.com/fkpoub-byute/avaflow) با electron-updater
-- رمزنگاری کلیدهای API با Windows DPAPI (Electron safeStorage)
+ویژگی‌های نسخه ۳.۱.۰:
+- دیکته زنده و تزریق لحظه‌ای مستقیم (Real-Time Live Streaming Injection) هنگام صحبت در Word، PowerPoint، Chrome، Telegram، Notepad و VS Code
+- ارتقاء موتور تزریق Win32 به ava-injector-v3.dll با مسیر فوق‌سریع unicode-fast (بدون دست‌کاری کلیپ‌بورد و بدون صف معطلی) + صف FIFO ضد تداخل حروف
+- تزریق هوشمند بدون معطلی برای اصلاح/پالایش هوش مصنوعی، همراه با حفظ دکمه‌های دستی «تزریق» و «تصحیح / پالایش»
+- بررسی خودکار نسخه‌های جدید GitHub Releases هر ۴ ساعت یک‌بار + نصب بی‌صدای درون‌برنامه‌ای بدون نیاز به نصب مجدد
+- سوالات متداول جامع (۱۶ سوال دسته‌بندی‌شده) با مدیریت لحظه‌ای از پنل ادمین و بسته‌های زمانی دائمی (دقیقه/ثانیه واقعی)
+- رمزنگاری کلیدهای API با Windows DPAPI (Electron safeStorage) و پشتیبانی از Whisper آفلاین
 
 نحوه انتشار آپدیت خودکار در GitHub:
 1. محتویات این پوشه را در مخزن github.com/fkpoub-byute/avaflow قرار دهید.
-2. یک تگ جدید Push کنید (مثلاً: git tag v3.0.1 && git push --tags).
-3. GitHub Actions به‌صورت خودکار AvaFlow-Setup.exe و latest.yml را منتشر می‌کند و کاربران به‌صورت خودکار آپدیت می‌شوند.
+2. یک تگ جدید Push کنید (مثلاً: git tag v3.1.0 && git push --tags).
+3. GitHub Actions به‌صورت خودکار AvaFlow-Setup.exe و latest.yml را منتشر می‌کند و کاربران بدون نیاز به نصب مجدد آپدیت می‌شوند.
 
 پشتیبانی و گزارش باگ: ali.1600.ashrafi@gmail.com
 `;
@@ -4269,7 +4340,7 @@ const CODE_SIGNING_GUIDE_FA = `راهنمای امضای دیجیتال نصاب
 4. دو Secret زیر را اضافه کنید:
    - CSC_LINK : مقدار Base64 فایل .pfx
    - CSC_KEY_PASSWORD : رمز عبور فایل .pfx
-5. از این به بعد با Push هر تگ جدید (مثلاً git tag v3.0.1 && git push --tags)،
+5. از این به بعد با Push هر تگ جدید (مثلاً git tag v3.1.0 && git push --tags)،
    فایل AvaFlow-Setup.exe به‌صورت خودکار با الگوریتم SHA-256 امضای دیجیتال می‌شود.
    (اگر این دو Secret تنظیم نشده باشند، بیلد همچنان بدون خطا و به‌صورت Unsigned ساخته می‌شود.)
 

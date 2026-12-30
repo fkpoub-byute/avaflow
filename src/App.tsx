@@ -41,6 +41,11 @@ import {
   scanBrowserHardware,
 } from "./utils/hardware";
 import {
+  computeNonDuplicateDelta,
+  computeRms,
+  encodeFloat32ToWav16k,
+} from "./utils/liveWav";
+import {
   AUDIO_FILE_ACCEPT,
   MAX_AUDIO_DURATION_LABEL,
   MAX_AUDIO_DURATION_SEC,
@@ -102,6 +107,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   capsuleMaterial: "glass",
   ambientRimGlow: true,
   autoTypeEnabled: true,
+  liveStreamInjectEnabled: true,
   autoTypeRestoreClipboard: true,
   autoTypeTrailingSpace: true,
   voicePunctuationEnabled: true,
@@ -325,6 +331,29 @@ export default function App() {
   const sleepTimerRef = useRef<number | null>(null);
   const dropFileInputRef = useRef<HTMLInputElement | null>(null);
   const activeAudioElRef = useRef<HTMLAudioElement | null>(null);
+
+  // Real-time live streaming dictation & instant injection refs
+  const liveSessionIdRef = useRef(0);
+  const liveInjectedTextRef = useRef("");
+  const liveChunkQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const liveChunkCountRef = useRef(0);
+  const liveTotalLatencyRef = useRef(0);
+  const liveUsageRef = useRef<TokenUsageRecord>({
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    estimated: true,
+  });
+  const liveScriptNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const liveSilentGainRef = useRef<GainNode | null>(null);
+  const livePcmChunksRef = useRef<Float32Array[]>([]);
+  const livePreRollRef = useRef<Float32Array[]>([]);
+  const liveSpeechActiveRef = useRef(false);
+  const liveSpeechStartedAtRef = useRef(0);
+  const liveLastVoiceAtRef = useRef(0);
+  const liveChunkFatalRef = useRef<string | null>(null);
+  const liveInterimTextRef = useRef("");
+  const liveModelNameRef = useRef("");
 
   const soundSettings: SoundSettings = useMemo(
     () => ({
@@ -921,7 +950,28 @@ export default function App() {
     }
   }, [expanded, activeTab, probes.length, runProbeServers]);
 
+  const disconnectLivePcmTap = useCallback(() => {
+    if (liveScriptNodeRef.current) {
+      try {
+        liveScriptNodeRef.current.onaudioprocess = null;
+        liveScriptNodeRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      liveScriptNodeRef.current = null;
+    }
+    if (liveSilentGainRef.current) {
+      try {
+        liveSilentGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      liveSilentGainRef.current = null;
+    }
+  }, []);
+
   const stopAudioMeter = useCallback(() => {
+    disconnectLivePcmTap();
     if (analyserRafRef.current) {
       window.cancelAnimationFrame(analyserRafRef.current);
       analyserRafRef.current = null;
@@ -936,7 +986,143 @@ export default function App() {
     }
     setAudioLevel(0);
     setFrequencyBins([]);
-  }, []);
+  }, [disconnectLivePcmTap]);
+
+  const queueLiveChunkInject = useCallback(
+    (rawText: string, sessionId: number): string => {
+      if (cancelledRef.current || liveSessionIdRef.current !== sessionId) return "";
+      const rawClean = cleanTranscriptText(rawText);
+      const cleaned =
+        appearance.voicePunctuationEnabled !== false
+          ? applyVoicePunctuation(rawClean).trim()
+          : rawClean.trim();
+      if (!cleaned) return "";
+
+      const delta = computeNonDuplicateDelta(liveInjectedTextRef.current, cleaned);
+      if (!delta) return "";
+
+      liveInjectedTextRef.current = liveInjectedTextRef.current
+        ? delta.startsWith("\n")
+          ? `${liveInjectedTextRef.current}${delta}`
+          : `${liveInjectedTextRef.current} ${delta}`
+        : delta;
+      setCurrentText(liveInjectedTextRef.current);
+
+      const bridge = typeof window !== "undefined" ? window.avaflowDesktop : undefined;
+      if ((appearance.autoTypeEnabled ?? true) && bridge?.typeTextIntoActiveApp) {
+        // Fire-and-forget: Electron main process serializes live chunks via FIFO queue
+        bridge
+          .typeTextIntoActiveApp(delta, {
+            liveStream: true,
+            skipFocusWait: true,
+            restoreClipboard: false,
+            trailingSpace: appearance.autoTypeTrailingSpace ?? true,
+          })
+          .then((res) => {
+            if (res && !res.ok && res.uipiBlocked) {
+              notify(res.error || "پنجره مقصد با دسترسی Administrator باز است؛ متن کپی شد.");
+            }
+          })
+          .catch(() => {});
+      }
+      return delta;
+    },
+    [
+      appearance.autoTypeEnabled,
+      appearance.autoTypeTrailingSpace,
+      appearance.voicePunctuationEnabled,
+      notify,
+    ],
+  );
+
+  const enqueueLiveAudioChunk = useCallback(
+    (pcmChunks: Float32Array[], inputSampleRate: number, sessionId: number) => {
+      let totalSamples = 0;
+      for (let i = 0; i < pcmChunks.length; i++) totalSamples += pcmChunks[i].length;
+      if (totalSamples < Math.floor(inputSampleRate * 0.28)) return;
+
+      const durationSec = Math.max(0.4, totalSamples / inputSampleRate);
+      const wavBlob = encodeFloat32ToWav16k(pcmChunks, inputSampleRate);
+      if (wavBlob.size <= 44) return;
+
+      liveChunkQueueRef.current = liveChunkQueueRef.current.then(async () => {
+        if (
+          cancelledRef.current ||
+          liveSessionIdRef.current !== sessionId ||
+          liveChunkFatalRef.current
+        ) {
+          return;
+        }
+        try {
+          let result;
+          if (engineConfig.activeEngine === "whisper-api") {
+            result = await transcribeWithUniversalEndpoint(
+              wavBlob,
+              engineConfig,
+              "whisper-api",
+              durationSec,
+            );
+          } else if (engineConfig.activeEngine === "local-server") {
+            const isDesktop =
+              typeof window !== "undefined" && Boolean(window.avaflowDesktop?.isDesktop);
+            const customExternal =
+              engineConfig.localServerUrl.trim() &&
+              engineConfig.localServerUrl.trim() !== "http://127.0.0.1:8080/inference";
+            if (isDesktop && !customExternal) {
+              result = await transcribeWithLocalDesktop(wavBlob, engineConfig, durationSec);
+            } else {
+              result = await transcribeWithUniversalEndpoint(
+                wavBlob,
+                engineConfig,
+                "local-server",
+                durationSec,
+              );
+            }
+          } else {
+            result = await transcribeWithCloudDefault(wavBlob, engineConfig, durationSec);
+          }
+
+          if (cancelledRef.current || liveSessionIdRef.current !== sessionId) return;
+
+          liveChunkCountRef.current += 1;
+          liveTotalLatencyRef.current += Number(result.latencyMs || 0);
+          if (result.model) liveModelNameRef.current = result.model;
+          if (result.usage) {
+            liveUsageRef.current = {
+              promptTokens: liveUsageRef.current.promptTokens + (result.usage.promptTokens || 0),
+              completionTokens:
+                liveUsageRef.current.completionTokens + (result.usage.completionTokens || 0),
+              totalTokens: liveUsageRef.current.totalTokens + (result.usage.totalTokens || 0),
+              estimated: liveUsageRef.current.estimated || Boolean(result.usage.estimated),
+            };
+          }
+
+          setLastLatencyMs(Number(result.latencyMs || 0));
+          if (result.text && result.text.trim()) {
+            const added = queueLiveChunkInject(result.text, sessionId);
+            if (added) {
+              setInterimText("");
+            }
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "خطا در تبدیل صوت زنده.";
+          const isFatal =
+            msg.includes("وارد حساب کاربری") ||
+            msg.includes("اعتبار ابری") ||
+            msg.includes("سهمیه") ||
+            msg.includes("بسته‌های اعتبار") ||
+            msg.includes("طرح و ارتقا") ||
+            msg.includes("401") ||
+            msg.includes("403");
+          if (isFatal) {
+            liveChunkFatalRef.current = msg;
+          }
+          window.avaflowDesktop?.logClientEvent?.("warn", `Live STT chunk: ${msg}`);
+        }
+      });
+    },
+    [engineConfig, queueLiveChunkInject],
+  );
 
   const saveTranscript = useCallback(
     async (
@@ -948,6 +1134,7 @@ export default function App() {
       source: TranscriptEntry["source"],
       fileName?: string,
       usage?: TokenUsageRecord,
+      skipAutoType = false,
     ) => {
       const rawClean = cleanTranscriptText(text);
       const clean =
@@ -990,9 +1177,9 @@ export default function App() {
       };
       setHistory((prev) => [entry, ...prev]);
 
-      // Direct auto-typing into Word / active Windows app (only in Electron desktop build)
+      // Direct auto-typing into Word / active Windows app (skipped if already live-streamed!)
       const bridge = typeof window !== "undefined" ? window.avaflowDesktop : undefined;
-      if ((appearance.autoTypeEnabled ?? true) && bridge?.typeTextIntoActiveApp) {
+      if (!skipAutoType && (appearance.autoTypeEnabled ?? true) && bridge?.typeTextIntoActiveApp) {
         bridge
           .typeTextIntoActiveApp(clean, {
             restoreClipboard: appearance.autoTypeRestoreClipboard ?? true,
@@ -1113,6 +1300,7 @@ export default function App() {
   const stopRecording = useCallback(
     (cancel = false) => {
       cancelledRef.current = cancel;
+      disconnectLivePcmTap();
       if (timerRef.current) {
         window.clearInterval(timerRef.current);
         timerRef.current = null;
@@ -1135,6 +1323,11 @@ export default function App() {
       }
 
       if (cancel) {
+        liveSessionIdRef.current += 1;
+        livePcmChunksRef.current = [];
+        livePreRollRef.current = [];
+        liveInjectedTextRef.current = "";
+        liveInterimTextRef.current = "";
         playSound("click", soundSettings);
         setInterimText("");
         setRecordingSeconds(0);
@@ -1142,7 +1335,7 @@ export default function App() {
         playSound("stop", soundSettings);
       }
     },
-    [soundSettings, stopAudioMeter],
+    [disconnectLivePcmTap, soundSettings, stopAudioMeter],
   );
 
   const startRecording = useCallback(async () => {
@@ -1152,7 +1345,28 @@ export default function App() {
     setInterimText("");
     cancelledRef.current = false;
 
-    // Save the currently focused external window (e.g. Word, Telegram) before starting recording
+    const sessionId = ++liveSessionIdRef.current;
+    liveInjectedTextRef.current = "";
+    liveChunkQueueRef.current = Promise.resolve();
+    liveChunkCountRef.current = 0;
+    liveTotalLatencyRef.current = 0;
+    liveUsageRef.current = { promptTokens: 0, completionTokens: 0, totalTokens: 0, estimated: true };
+    livePcmChunksRef.current = [];
+    livePreRollRef.current = [];
+    liveSpeechActiveRef.current = false;
+    liveSpeechStartedAtRef.current = 0;
+    liveLastVoiceAtRef.current = 0;
+    liveChunkFatalRef.current = null;
+    liveInterimTextRef.current = "";
+    liveModelNameRef.current = "";
+
+    const useLiveStream =
+      (appearance.liveStreamInjectEnabled ?? true) && engineConfig.activeEngine !== "browser-live";
+    if (useLiveStream || engineConfig.activeEngine === "browser-live") {
+      setCurrentText("");
+    }
+
+    // Save the currently focused external window (e.g. Word, PowerPoint, Chrome, Telegram) before starting recording
     window.avaflowDesktop?.rememberForegroundWindow?.().catch(() => {});
 
     if (engineConfig.activeEngine === "browser-live") {
@@ -1172,7 +1386,13 @@ export default function App() {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       streamRef.current = stream;
 
       const AudioCtx =
@@ -1186,6 +1406,75 @@ export default function App() {
       analyser.smoothingTimeConstant = 0.72;
       source.connect(analyser);
       const freqData = new Uint8Array(analyser.frequencyBinCount);
+
+      // Rolling 16kHz WAV live chunk streamer for local-server, whisper-api, and cloud-default
+      if (useLiveStream && typeof ctx.createScriptProcessor === "function") {
+        const scriptNode = ctx.createScriptProcessor(4096, 1, 1);
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0;
+        const sampleRate = ctx.sampleRate || 48000;
+
+        const thresholds =
+          engineConfig.activeEngine === "local-server"
+            ? { minSpeechMs: 850, pauseMs: 420, maxChunkMs: 2200 }
+            : engineConfig.activeEngine === "whisper-api"
+              ? { minSpeechMs: 950, pauseMs: 450, maxChunkMs: 2600 }
+              : { minSpeechMs: 4500, pauseMs: 650, maxChunkMs: 8000 };
+        const rmsThreshold = 0.011;
+
+        scriptNode.onaudioprocess = (event) => {
+          if (cancelledRef.current || liveSessionIdRef.current !== sessionId) return;
+          const input = event.inputBuffer.getChannelData(0);
+          const frameCopy = new Float32Array(input.length);
+          frameCopy.set(input);
+          const rms = computeRms(frameCopy);
+          const now = Date.now();
+
+          if (!liveSpeechActiveRef.current) {
+            livePreRollRef.current.push(frameCopy);
+            if (livePreRollRef.current.length > 3) {
+              livePreRollRef.current.shift();
+            }
+            if (rms >= rmsThreshold) {
+              liveSpeechActiveRef.current = true;
+              liveSpeechStartedAtRef.current = now;
+              liveLastVoiceAtRef.current = now;
+              livePcmChunksRef.current = [...livePreRollRef.current];
+              livePreRollRef.current = [];
+            }
+            return;
+          }
+
+          livePcmChunksRef.current.push(frameCopy);
+          if (rms >= rmsThreshold) {
+            liveLastVoiceAtRef.current = now;
+          }
+
+          const speechAgeMs = now - liveSpeechStartedAtRef.current;
+          const silenceMs = now - liveLastVoiceAtRef.current;
+
+          const hitPause = speechAgeMs >= thresholds.minSpeechMs && silenceMs >= thresholds.pauseMs;
+          const hitMax = speechAgeMs >= thresholds.maxChunkMs;
+
+          if (hitPause || hitMax) {
+            const chunk = livePcmChunksRef.current;
+            livePcmChunksRef.current = [];
+            livePreRollRef.current = [];
+            liveSpeechActiveRef.current = false;
+            liveSpeechStartedAtRef.current = 0;
+            liveLastVoiceAtRef.current = 0;
+            if (chunk.length > 0) {
+              enqueueLiveAudioChunk(chunk, sampleRate, sessionId);
+            }
+          }
+        };
+
+        source.connect(scriptNode);
+        scriptNode.connect(silentGain);
+        silentGain.connect(ctx.destination);
+        liveScriptNodeRef.current = scriptNode;
+        liveSilentGainRef.current = silentGain;
+      }
 
       let lastMeterUpdate = 0;
       const updateMeter = (now: number) => {
@@ -1225,25 +1514,39 @@ export default function App() {
         webkitSpeechRecognition?: new () => SpeechRecognitionLike;
       };
       const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
-      let liveFinalText = "";
       if (SpeechCtor && engineConfig.activeEngine === "browser-live") {
         const rec = new SpeechCtor();
         rec.lang = engineConfig.language === "en-US" ? "en-US" : "fa-IR";
         rec.continuous = true;
         rec.interimResults = true;
         rec.onresult = (event) => {
+          if (cancelledRef.current || liveSessionIdRef.current !== sessionId) return;
           let interim = "";
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const phrase = event.results[i][0]?.transcript || "";
             if (event.results[i].isFinal) {
-              liveFinalText += `${phrase} `;
+              queueLiveChunkInject(phrase, sessionId);
             } else {
               interim += phrase;
             }
           }
-          setInterimText(cleanTranscriptText(`${liveFinalText}${interim}`));
+          liveInterimTextRef.current = interim;
+          setInterimText(cleanTranscriptText(interim));
         };
         rec.onerror = () => {};
+        rec.onend = () => {
+          if (
+            !cancelledRef.current &&
+            liveSessionIdRef.current === sessionId &&
+            speechRecRef.current === rec
+          ) {
+            try {
+              rec.start();
+            } catch {
+              // ignore restart race
+            }
+          }
+        };
         rec.start();
         speechRecRef.current = rec;
       }
@@ -1266,27 +1569,102 @@ export default function App() {
 
       recorder.onstop = async () => {
         const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
+        const finalRate = audioCtxRef.current?.sampleRate || 48000;
         stopAudioMeter();
         setIsRecording(false);
         setRecordingSeconds(0);
 
         if (cancelledRef.current) {
           audioChunksRef.current = [];
+          livePcmChunksRef.current = [];
+          livePreRollRef.current = [];
           return;
         }
 
         if (engineConfig.activeEngine === "browser-live") {
-          const finalOut = (liveFinalText || interimText).trim();
-          await saveTranscript(finalOut, durationSec, 0, "browser-live", "web-speech", "live");
+          const tailInterim = liveInterimTextRef.current.trim();
+          if (tailInterim) {
+            queueLiveChunkInject(tailInterim, sessionId);
+            liveInterimTextRef.current = "";
+          }
+          const finalOut = liveInjectedTextRef.current.trim();
+          await saveTranscript(
+            finalOut,
+            durationSec,
+            0,
+            "browser-live",
+            "web-speech",
+            "live",
+            undefined,
+            undefined,
+            true,
+          );
           setInterimText("");
           return;
         }
 
-        const blob = new Blob(audioChunksRef.current, {
+        const fullBlob = new Blob(audioChunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
         audioChunksRef.current = [];
-        await transcribeBlob(blob, durationSec, "mic");
+
+        if (useLiveStream) {
+          const tailChunks = livePcmChunksRef.current;
+          livePcmChunksRef.current = [];
+          livePreRollRef.current = [];
+          liveSpeechActiveRef.current = false;
+
+          if (tailChunks.length >= 3) {
+            enqueueLiveAudioChunk(tailChunks, finalRate, sessionId);
+          }
+
+          setIsProcessing(true);
+          setProcessingLabel("در حال تکمیل آخرین بخش...");
+          try {
+            await liveChunkQueueRef.current;
+          } finally {
+            setIsProcessing(false);
+            setInterimText("");
+          }
+
+          const finalLiveText = liveInjectedTextRef.current.trim();
+          if (finalLiveText) {
+            await saveTranscript(
+              finalLiveText,
+              durationSec,
+              liveTotalLatencyRef.current,
+              engineConfig.activeEngine,
+              liveModelNameRef.current || engineConfig.localModelId || "streaming",
+              "mic",
+              undefined,
+              liveUsageRef.current,
+              true,
+            );
+            return;
+          }
+
+          if (liveChunkFatalRef.current) {
+            const msg = liveChunkFatalRef.current;
+            setErrorMessage(msg);
+            playEmotionSound("error", soundSettings);
+            flashEmotion("error", 3200);
+            const needsAccount = msg.includes("وارد حساب کاربری");
+            const needsPricing =
+              msg.includes("اعتبار ابری") ||
+              msg.includes("سهمیه") ||
+              msg.includes("بسته‌های اعتبار") ||
+              msg.includes("طرح و ارتقا");
+            setActiveTab(needsAccount ? "account" : needsPricing ? "pricing" : "studio");
+            setExpanded(true);
+            return;
+          }
+
+          // Fallback to full blob if recording was very short and no live chunk returned text
+          await transcribeBlob(fullBlob, durationSec, "mic");
+          return;
+        }
+
+        await transcribeBlob(fullBlob, durationSec, "mic");
       };
 
       recorder.start(200);
@@ -1301,15 +1679,20 @@ export default function App() {
       setExpanded(true);
     }
   }, [
+    appearance.liveStreamInjectEnabled,
     engineConfig.activeEngine,
     engineConfig.language,
+    engineConfig.localModelId,
+    enqueueLiveAudioChunk,
     flashEmotion,
-    interimText,
     isProcessing,
     isRecording,
+    notify,
+    queueLiveChunkInject,
     saveTranscript,
     soundSettings,
     stopAudioMeter,
+    stopRecording,
     transcribeBlob,
   ]);
 

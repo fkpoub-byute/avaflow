@@ -123,6 +123,7 @@ export function WindowsTab({
   const islandPaused = Boolean(appearance.islandPaused);
   const autoHideFullscreen = Boolean(appearance.autoHideFullscreen);
   const autoTypeEnabled = appearance.autoTypeEnabled ?? true;
+  const liveStreamInjectEnabled = appearance.liveStreamInjectEnabled ?? true;
   const autoTypeRestoreClipboard = appearance.autoTypeRestoreClipboard ?? true;
   const autoTypeTrailingSpace = appearance.autoTypeTrailingSpace ?? true;
   const autoUpdateEnabled = appearance.autoUpdateEnabled ?? true;
@@ -482,7 +483,24 @@ export function WindowsTab({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onAppearanceChange({ liveStreamInjectEnabled: !liveStreamInjectEnabled })
+            }
+            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px] border transition-colors cursor-pointer ${
+              liveStreamInjectEnabled
+                ? "bg-sky-500/18 border-sky-400/35 text-sky-100"
+                : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
+            }`}
+          >
+            <span className="truncate">تزریق زنده حین صحبت</span>
+            <span className="font-mono text-[10px] shrink-0">
+              {liveStreamInjectEnabled ? "روشن" : "خاموش"}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -494,7 +512,7 @@ export function WindowsTab({
                 : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
             }`}
           >
-            <span className="truncate">بازگردانی کلیپ‌بورد قبلی پس از تزریق</span>
+            <span className="truncate">بازگردانی کلیپ‌بورد پس از تزریق</span>
             <span className="font-mono text-[10px] shrink-0">
               {autoTypeRestoreClipboard ? "روشن" : "خاموش"}
             </span>
@@ -509,7 +527,7 @@ export function WindowsTab({
                 : "bg-white/[0.025] border-white/[0.07] text-zinc-400"
             }`}
           >
-            <span className="truncate">افزودن فاصله خودکار در انتها</span>
+            <span className="truncate">فاصله خودکار در انتها</span>
             <span className="font-mono text-[10px] shrink-0">
               {autoTypeTrailingSpace ? "روشن" : "خاموش"}
             </span>

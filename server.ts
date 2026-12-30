@@ -1443,7 +1443,7 @@ app.post("/api/proxy/request", async (req, res) => {
       }
     }
     const lowerKeys = new Set(Object.keys(outHeaders).map((k) => k.toLowerCase()));
-    if (!lowerKeys.has("user-agent")) outHeaders["User-Agent"] = "AvaFlow/3.0.1";
+    if (!lowerKeys.has("user-agent")) outHeaders["User-Agent"] = "AvaFlow/3.1.0";
     if (!lowerKeys.has("accept")) outHeaders["Accept"] = "application/json, */*";
 
     let fetchBody: BodyInit | undefined;

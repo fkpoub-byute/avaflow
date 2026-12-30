@@ -163,7 +163,13 @@ export interface AvaFlowDesktopBridge {
   setStartAtLogin: (enabled: boolean) => Promise<{ ok: boolean; enabled?: boolean; error?: string } | void>;
   typeTextIntoActiveApp?: (
     text: string,
-    options?: { restoreClipboard?: boolean; trailingSpace?: boolean; mode?: "auto" | "paste" | "unicode" },
+    options?: {
+      restoreClipboard?: boolean;
+      trailingSpace?: boolean;
+      mode?: "auto" | "paste" | "unicode";
+      liveStream?: boolean;
+      skipFocusWait?: boolean;
+    },
   ) => Promise<{
     ok: boolean;
     method?: string;

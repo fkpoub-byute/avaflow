@@ -243,6 +243,7 @@ export interface AppearanceConfig {
   ambientRimGlow?: boolean;
   // Direct dictation / auto-type into Word or any active Windows app
   autoTypeEnabled?: boolean;
+  liveStreamInjectEnabled?: boolean;
   autoTypeRestoreClipboard?: boolean;
   autoTypeTrailingSpace?: boolean;
   // Spoken punctuation conversion (e.g. «نقطه» -> «.»)
