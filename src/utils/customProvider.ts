@@ -1,3 +1,4 @@
+import { getAuthIdToken } from "../firebase";
 import type {
   CustomApiFormat,
   CustomApiPresetId,
@@ -5,6 +6,17 @@ import type {
   TokenUsageRecord,
 } from "../types/app";
 import { cleanTranscriptText } from "./persianText";
+
+async function authenticatedProxyFetch(payload: Record<string, unknown>): Promise<Response> {
+  const token = await getAuthIdToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return fetch("/api/proxy/request", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
 
 export interface ActiveEngineBadge {
   shortLabel: string;
@@ -41,7 +53,12 @@ export function getActiveEngineBadge(config: EngineConfig): ActiveEngineBadge {
   if (config.activeEngine === "browser-live") {
     return {
       shortLabel: "زنده مرورگر",
-      detailLabel: config.language === "en-US" ? "English" : "فارسی",
+      detailLabel:
+        config.language === "en-US"
+          ? "English"
+          : config.language === "fa-IR"
+            ? "فارسی"
+            : "هوشمند",
       tone: "amber",
     };
   }
@@ -550,9 +567,12 @@ export async function transcribeWithCloudDefault(
   durationSec = 0,
 ): Promise<TranscriptionResult> {
   const audioBase64 = await blobToBase64(blob);
+  const token = await getAuthIdToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch("/api/transcribe", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       audioBase64,
       mimeType: blob.type || "audio/webm",
@@ -562,6 +582,7 @@ export async function transcribeWithCloudDefault(
       stripFillers: config.stripFillers,
       diarize: config.diarize,
       glossary: config.glossary,
+      durationSec: durationSec > 0 ? Math.ceil(durationSec) : undefined,
     }),
   });
 
@@ -595,9 +616,12 @@ export async function transcribeWithLocalDesktop(
   durationSec = 0,
 ): Promise<TranscriptionResult> {
   const audioBase64 = await blobToBase64(blob);
+  const token = await getAuthIdToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch("/api/transcribe", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       audioBase64,
       mimeType: cleanMimeType(blob.type),
@@ -672,7 +696,11 @@ export async function transcribeWithUniversalEndpoint(
     }
     const base64 = stripBase64Prefix(await blobToBase64(chatBlob));
     const langHint =
-      config.language === "en-US" ? "Primary language: English." : "Primary language: Persian (Farsi).";
+      config.language === "en-US"
+        ? "Primary language: English. Write spoken numbers as digits (e.g., 123, 2026, 15%)."
+        : config.language === "fa-IR"
+          ? "Primary language: Persian (Farsi). Keep any English words/terms in Latin script and write spoken numbers as digits."
+          : "Auto-detect spoken language (Persian or English). If speech mixes Persian and English, keep English terms/brands/technical words in Latin script and write all spoken numbers as digits (e.g., 123, 2026, 15%).";
     const jsonPayload = {
       model: modelName || "openai/gpt-4o-mini-audio-preview",
       messages: [
@@ -703,16 +731,12 @@ export async function transcribeWithUniversalEndpoint(
           body: JSON.stringify(jsonPayload),
         }),
       () =>
-        fetch("/api/proxy/request", {
+        authenticatedProxyFetch({
+          url: endpointUrl,
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: endpointUrl,
-            method: "POST",
-            headers: jsonHeaders,
-            bodyType: "json",
-            body: jsonPayload,
-          }),
+          headers: jsonHeaders,
+          bodyType: "json",
+          body: jsonPayload,
         }),
       preferProxy,
     );
@@ -727,17 +751,13 @@ export async function transcribeWithUniversalEndpoint(
         }),
       async () => {
         const base64 = await blobToBase64(blob);
-        return fetch("/api/proxy/request", {
+        return authenticatedProxyFetch({
+          url: endpointUrl,
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: endpointUrl,
-            method: "POST",
-            headers: binHeaders,
-            bodyType: "binary-base64",
-            bodyBase64: base64,
-            contentType: safeMime,
-          }),
+          headers: binHeaders,
+          bodyType: "binary-base64",
+          bodyBase64: base64,
+          contentType: safeMime,
         });
       },
       preferProxy,
@@ -774,16 +794,12 @@ export async function transcribeWithUniversalEndpoint(
           body: JSON.stringify(parsedBody),
         }),
       () =>
-        fetch("/api/proxy/request", {
+        authenticatedProxyFetch({
+          url: endpointUrl,
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: endpointUrl,
-            method: "POST",
-            headers: jsonHeaders,
-            bodyType: "json",
-            body: parsedBody,
-          }),
+          headers: jsonHeaders,
+          bodyType: "json",
+          body: parsedBody,
         }),
       preferProxy,
     );
@@ -792,7 +808,7 @@ export async function transcribeWithUniversalEndpoint(
     const fieldName = (config.customAudioField || "file").trim() || "file";
     const fields: Record<string, string> = {};
     if (modelName) fields.model = modelName;
-    if (config.language) {
+    if (config.language && config.language !== "auto") {
       fields.language = config.language === "en-US" ? "en" : "fa";
     }
     if (config.outputFormat === "srt") fields.response_format = "srt";
@@ -817,20 +833,16 @@ export async function transcribeWithUniversalEndpoint(
       },
       async () => {
         const base64 = await blobToBase64(blob);
-        return fetch("/api/proxy/request", {
+        return authenticatedProxyFetch({
+          url: endpointUrl,
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: endpointUrl,
-            method: "POST",
-            headers,
-            bodyType: "multipart",
-            audioField: fieldName,
-            fileName: `ava-audio.${ext}`,
-            mimeType: safeMime,
-            bodyBase64: base64,
-            fields,
-          }),
+          headers,
+          bodyType: "multipart",
+          audioField: fieldName,
+          fileName: `ava-audio.${ext}`,
+          mimeType: safeMime,
+          bodyBase64: base64,
+          fields,
         });
       },
       preferProxy,
@@ -889,15 +901,11 @@ export async function testCustomApiConnection(
     fetchWithAutoProxy(
       () => fetch(url, { method: "GET", headers }),
       () =>
-        fetch("/api/proxy/request", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url,
-            method: "GET",
-            headers,
-            bodyType: "none",
-          }),
+        authenticatedProxyFetch({
+          url,
+          method: "GET",
+          headers,
+          bodyType: "none",
         }),
       useCorsProxy,
     );
@@ -972,9 +980,12 @@ export async function synthesizeSpeechWithConfig(
   }
 
   if (config.ttsEngine === "cloud-default") {
+    const token = await getAuthIdToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch("/api/tts", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         text: cleanText,
         language: config.language === "en-US" ? "en-US" : "fa-IR",
@@ -1040,16 +1051,12 @@ export async function synthesizeSpeechWithConfig(
         body: JSON.stringify(payload),
       }),
     () =>
-      fetch("/api/proxy/request", {
+      authenticatedProxyFetch({
+        url,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url,
-          method: "POST",
-          headers,
-          bodyType: "json",
-          body: payload,
-        }),
+        headers,
+        bodyType: "json",
+        body: payload,
       }),
     config.ttsUseCorsProxy,
   );

@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { DynamicIsland } from "./components/DynamicIsland";
-import { LandingSection } from "./components/LandingSection";
-import { OnboardingModal } from "./components/OnboardingModal";
 import { SeasonalCanvas } from "./components/SeasonalCanvas";
+import { useAuth } from "./contexts/AuthContext";
+
+const LandingSection = lazy(() =>
+  import("./components/LandingSection").then((m) => ({ default: m.LandingSection })),
+);
+const OnboardingModal = lazy(() =>
+  import("./components/OnboardingModal").then((m) => ({ default: m.OnboardingModal })),
+);
 import { SEASONAL_THEMES } from "./data/themes";
 import {
   type AppearanceConfig,
@@ -67,7 +73,7 @@ const EMPTY_USAGE: TokenUsageStats = {
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
   themeId: "obsidian",
-  eyeStyle: "dual",
+  eyeStyle: "dots",
   dotShape: "circle",
   ledColor: "ice",
   density: "classic",
@@ -114,7 +120,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
 
 const DEFAULT_ENGINE: EngineConfig = {
   activeEngine: "cloud-default",
-  language: "fa-IR",
+  language: "auto",
   outputFormat: "plain",
   autoPunctuate: true,
   stripFillers: false,
@@ -194,18 +200,22 @@ interface SpeechRecognitionLike {
 export default function App() {
   const [appearance, setAppearance] = useState<AppearanceConfig>(() => {
     const raw = readStorage(STORAGE_KEYS.appearance, DEFAULT_APPEARANCE);
+    const normalizedEye =
+      raw.eyeStyle === "pixel" ? "pixel" : raw.eyeStyle === "clock" ? "clock" : "dots";
     return {
       ...raw,
-      eyeStyle: "dual",
+      eyeStyle: normalizedEye,
       hoverCloseDelayMs: Math.max(300, Math.min(10000, raw.hoverCloseDelayMs ?? 2600)),
       excludedApps: Array.isArray(raw.excludedApps) ? raw.excludedApps : [],
     };
   });
   const [engineConfig, setEngineConfig] = useState<EngineConfig>(() => {
     const raw = readStorage(STORAGE_KEYS.engine, DEFAULT_ENGINE);
+    const lang =
+      raw.language === "en-US" ? "en-US" : raw.language === "fa-IR" ? "fa-IR" : "auto";
     return {
       ...raw,
-      language: raw.language === "en-US" ? "en-US" : "fa-IR",
+      language: lang,
     };
   });
   const [history, setHistory] = useState<TranscriptEntry[]>(() =>
@@ -228,12 +238,24 @@ export default function App() {
     }
   });
   const [activeTab, setActiveTab] = useState<IslandTab>("studio");
+  const {
+    user: authUser,
+    profile: authProfile,
+    refreshQuota,
+    pullAppearanceFromCloud,
+    syncAppearanceToCloud,
+    recordCloudUsage,
+    getIdToken,
+  } = useAuth();
+  const pulledAppearanceUidRef = useRef<string | null>(null);
   const [isHoveringIsland, setIsHoveringIsland] = useState(false);
 
   const [overrideEmotion, setOverrideEmotion] = useState<FaceEmotion | null>(null);
   const [transientEmotion, setTransientEmotion] = useState<FaceEmotion | null>(null);
   const [ambientMood, setAmbientMood] = useState<FaceEmotion | null>(null);
   const [isSleepy, setIsSleepy] = useState(false);
+  const isSleepyRef = useRef(false);
+  const lastSleepResetRef = useRef(0);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const lastMusicPlayingRef = useRef(false);
   const lastAmbientIdxRef = useRef(-1);
@@ -518,9 +540,84 @@ export default function App() {
           ...prev.recent,
         ].slice(0, 30),
       }));
+      if (authUser && engine === "cloud-default") {
+        void recordCloudUsage({
+          kind,
+          model,
+          durationSec: audioSec,
+          totalTokens: usage.totalTokens,
+        });
+      }
     },
-    [],
+    [authUser, recordCloudUsage],
   );
+
+  // Pull cloud appearance once per sign-in session (only after parent profile doc exists)
+  useEffect(() => {
+    if (!authUser || !authProfile) {
+      pulledAppearanceUidRef.current = null;
+      return;
+    }
+    if (pulledAppearanceUidRef.current === authUser.uid) return;
+    let cancelled = false;
+    void pullAppearanceFromCloud()
+      .then((remote) => {
+        if (cancelled) return;
+        if (remote) {
+          setAppearance((prev) => ({
+            ...prev,
+            ...(remote.themeId ? { themeId: remote.themeId as SeasonalThemeId } : {}),
+            ...(remote.eyeStyle ? { eyeStyle: remote.eyeStyle } : {}),
+            ...(remote.ledColor ? { ledColor: remote.ledColor } : {}),
+            ...(remote.capsuleMaterial ? { capsuleMaterial: remote.capsuleMaterial } : {}),
+            ...(remote.desktopTheme ? { desktopTheme: remote.desktopTheme } : {}),
+            ...(remote.scale ? { scale: remote.scale } : {}),
+            ...(remote.position ? { position: remote.position } : {}),
+          }));
+        }
+        pulledAppearanceUidRef.current = authUser.uid;
+      })
+      .catch(() => {
+        if (!cancelled) pulledAppearanceUidRef.current = authUser.uid;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, authProfile, pullAppearanceFromCloud]);
+
+  // Debounced push of appearance preferences only after profile exists and initial pull finished
+  useEffect(() => {
+    if (!authUser || !authProfile) return;
+    if (pulledAppearanceUidRef.current !== authUser.uid) return;
+    syncAppearanceToCloud(appearance);
+  }, [authUser, authProfile, appearance, syncAppearanceToCloud]);
+
+  // Handle Zarinpal redirect callback status (?payment=success|failed|canceled)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentStatus = params.get("payment");
+    if (!paymentStatus) return;
+    const ref = params.get("ref") || "";
+    if (paymentStatus === "success") {
+      notify(ref ? `پرداخت با موفقیت تأیید شد (کد رهگیری: ${ref})` : "پرداخت با موفقیت تأیید و طرح فعال شد");
+      setActiveTab("account");
+      setExpanded(true);
+      void refreshQuota();
+    } else if (paymentStatus === "canceled") {
+      notify("پرداخت توسط شما لغو شد.");
+      setActiveTab("pricing");
+      setExpanded(true);
+    } else {
+      notify("تأیید پرداخت انجام نشد. در صورت کسر وجه، مبلغ توسط بانک بازگردانده می‌شود.");
+      setActiveTab("pricing");
+      setExpanded(true);
+    }
+    params.delete("payment");
+    params.delete("ref");
+    params.delete("reason");
+    const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+  }, [notify, refreshQuota]);
 
   const runCheckFreeEndpoints = useCallback(async () => {
     setIsCheckingFree(true);
@@ -547,9 +644,9 @@ export default function App() {
     }, ms);
   }, []);
 
-  // Ambient Focus / Pomodoro countdown (0 CPU when not running)
+  // Ambient Focus / Pomodoro countdown (0 CPU when not running; single interval per session)
   useEffect(() => {
-    if (!focusRunning || focusRemainingSec <= 0) return;
+    if (!focusRunning) return;
     const id = window.setInterval(() => {
       setFocusRemainingSec((prev) => {
         if (prev <= 1) {
@@ -564,7 +661,7 @@ export default function App() {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [focusRunning, focusRemainingSec, soundSettings, flashEmotion, notify]);
+  }, [focusRunning, soundSettings, flashEmotion, notify]);
 
   const handleStartFocus = useCallback((minutes: number) => {
     const secs = Math.max(60, Math.round(minutes * 60));
@@ -584,27 +681,39 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const resetSleep = () => {
-      setIsSleepy(false);
+    const sleepMs = appearance.idleSleepSeconds * 1000;
+    const scheduleSleep = (force: boolean) => {
+      const now = Date.now();
+      if (!force && !isSleepyRef.current && now - lastSleepResetRef.current < 1000) {
+        return;
+      }
+      lastSleepResetRef.current = now;
+      if (isSleepyRef.current) {
+        isSleepyRef.current = false;
+        setIsSleepy(false);
+      }
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current);
       sleepTimerRef.current = window.setTimeout(() => {
+        isSleepyRef.current = true;
         setIsSleepy(true);
-      }, appearance.idleSleepSeconds * 1000);
+      }, sleepMs);
     };
-    resetSleep();
+    const onMouseMove = () => scheduleSleep(false);
+    const onKeyDown = () => scheduleSleep(false);
+    scheduleSleep(true);
     let lastGazeReset = 0;
     const offGaze = window.avaflowDesktop?.onCursorGaze?.(() => {
       const now = Date.now();
       if (now - lastGazeReset < 2500) return;
       lastGazeReset = now;
-      resetSleep();
+      scheduleSleep(false);
     });
-    window.addEventListener("mousemove", resetSleep, { passive: true });
-    window.addEventListener("keydown", resetSleep, { passive: true });
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    window.addEventListener("keydown", onKeyDown, { passive: true });
     return () => {
       offGaze?.();
-      window.removeEventListener("mousemove", resetSleep);
-      window.removeEventListener("keydown", resetSleep);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("keydown", onKeyDown);
       if (sleepTimerRef.current) window.clearTimeout(sleepTimerRef.current);
     };
   }, [appearance.idleSleepSeconds]);
@@ -985,7 +1094,13 @@ export default function App() {
         setErrorMessage(msg);
         playEmotionSound("error", soundSettings);
         flashEmotion("error", 3200);
-        setActiveTab("studio");
+        const needsAccount = msg.includes("وارد حساب کاربری");
+        const needsPricing =
+          msg.includes("اعتبار ابری") ||
+          msg.includes("سهمیه") ||
+          msg.includes("بسته‌های اعتبار") ||
+          msg.includes("طرح و ارتقا");
+        setActiveTab(needsAccount ? "account" : needsPricing ? "pricing" : "studio");
         setExpanded(true);
       } finally {
         setIsProcessing(false);
@@ -1139,8 +1254,8 @@ export default function App() {
           ? "audio/webm"
           : "";
       const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
+        ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 24000 })
+        : new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
 
       audioChunksRef.current = [];
       recorder.ondataavailable = (e) => {
@@ -1322,9 +1437,12 @@ export default function App() {
       setErrorMessage(null);
       playEmotionSound("thinking", soundSettings);
       try {
+        const token = await getIdToken();
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (token) headers.Authorization = `Bearer ${token}`;
         const res = await fetch("/api/transform", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             text: currentText,
             task,
@@ -1333,6 +1451,13 @@ export default function App() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
+          if (res.status === 401) {
+            setActiveTab("account");
+            setExpanded(true);
+          } else if (res.status === 429) {
+            setActiveTab("pricing");
+            setExpanded(true);
+          }
           throw new Error(data.error || "خطا در پردازش هوشمند متن.");
         }
         if (data.text) {
@@ -1362,7 +1487,7 @@ export default function App() {
         setIsTransforming(false);
       }
     },
-    [currentText, flashEmotion, isTransforming, recordUsage, soundSettings],
+    [currentText, flashEmotion, getIdToken, isTransforming, recordUsage, soundSettings],
   );
 
   const handleStopSpeaking = useCallback(() => {
@@ -1562,6 +1687,52 @@ export default function App() {
           ? "#fbbf24"
           : "#a78bfa";
 
+  const handlePickFile = useCallback(() => dropFileInputRef.current?.click(), []);
+  const handleOpenEngineTab = useCallback(() => {
+    setActiveTab("engine");
+    setExpanded(true);
+  }, []);
+  const handleOpenWindowsTab = useCallback(() => {
+    setActiveTab("windows");
+    setExpanded(true);
+  }, []);
+  const handleOpenInfoTab = useCallback(() => {
+    setActiveTab("info");
+    setExpanded(true);
+  }, []);
+  const handleOpenAppearanceTab = useCallback(() => {
+    setActiveTab("appearance");
+    setExpanded(true);
+  }, []);
+  const handleOpenToolsTab = useCallback(() => {
+    setActiveTab("tools");
+    setExpanded(true);
+  }, []);
+  const handleOpenAccountTab = useCallback(() => {
+    setActiveTab("account");
+    setExpanded(true);
+  }, []);
+  const handleOpenOnboarding = useCallback(() => setOnboardingOpen(true), []);
+  const handleCloseOnboarding = useCallback(() => setOnboardingOpen(false), []);
+  const handleSelectEyeStyle = useCallback(
+    (style: AppearanceConfig["eyeStyle"]) => {
+      handleAppearanceChange({ eyeStyle: style });
+    },
+    [handleAppearanceChange],
+  );
+  const handleSelectMaterial = useCallback(
+    (m: AppearanceConfig["capsuleMaterial"]) => {
+      handleAppearanceChange({ capsuleMaterial: m });
+    },
+    [handleAppearanceChange],
+  );
+  const handleToggleDesktopTheme = useCallback(() => {
+    handleAppearanceChange({ desktopTheme: isDark ? "light" : "dark" });
+  }, [handleAppearanceChange, isDark]);
+  const handleResumeFromPause = useCallback(() => {
+    handleAppearanceChange({ islandPaused: false });
+  }, [handleAppearanceChange]);
+
   return (
     <div
       onDragOver={handleDragOver}
@@ -1646,7 +1817,7 @@ export default function App() {
               notify("آوا فلو در بالای صفحه ثابت (سنجاق) شد");
             } else {
               setAppearance((a) => (a.autoHideTop ? a : { ...a, autoHideTop: true }));
-              notify("سنجاق برداشته شد — به‌زودی به بالا جمع می‌شود");
+              notify("سنجاق برداشته شد — چند لحظه دیگر به بالا جمع می‌شود");
             }
             return next;
           });
@@ -1762,55 +1933,65 @@ export default function App() {
         onToggleFocusPause={handleToggleFocusPause}
         onResetFocus={handleResetFocus}
         onOpenOnboarding={() => setOnboardingOpen(true)}
+        onSyncAccount={async () => {
+          syncAppearanceToCloud(appearance);
+          const remote = await pullAppearanceFromCloud();
+          if (remote) {
+            setAppearance((prev) => ({
+              ...prev,
+              ...(remote.themeId ? { themeId: remote.themeId as SeasonalThemeId } : {}),
+              ...(remote.eyeStyle ? { eyeStyle: remote.eyeStyle } : {}),
+              ...(remote.ledColor ? { ledColor: remote.ledColor } : {}),
+              ...(remote.capsuleMaterial ? { capsuleMaterial: remote.capsuleMaterial } : {}),
+              ...(remote.desktopTheme ? { desktopTheme: remote.desktopTheme } : {}),
+              ...(remote.scale ? { scale: remote.scale } : {}),
+              ...(remote.position ? { position: remote.position } : {}),
+            }));
+          }
+        }}
         isDesktopOverlay={isDesktopOverlay}
         onboardingOpen={onboardingOpen}
       />
 
-      {/* Editorial Landing Page & Illustrated Guide (hidden when running as native transparent Windows app) */}
+      {/* Editorial Landing Page & Illustrated Guide (hidden & never downloaded in native transparent Windows app) */}
       {!isDesktopOverlay && (
-        <LandingSection
-          isDark={isDark}
-          expanded={expanded}
-          isRecording={isRecording}
-          currentTheme={currentTheme}
-          activeEmotion={effectiveEmotion}
-          appearance={appearance}
-          engineConfig={engineConfig}
-          activeEngineBadge={activeEngineBadge}
-          activeBadgeDotHex={activeBadgeDotHex}
-          onToggleRecord={handleToggleRecord}
-          onPickFile={() => dropFileInputRef.current?.click()}
-          onOpenEngineTab={() => {
-            setActiveTab("engine");
-            setExpanded(true);
-          }}
-          onOpenWindowsTab={() => {
-            setActiveTab("windows");
-            setExpanded(true);
-          }}
-          onOpenInfoTab={() => {
-            setActiveTab("info");
-            setExpanded(true);
-          }}
-          onOpenAppearanceTab={() => {
-            setActiveTab("appearance");
-            setExpanded(true);
-          }}
-          onOpenOnboarding={() => setOnboardingOpen(true)}
-          onTestLiveState={handleTestLiveState}
-          onSelectTheme={handleSelectQuickTheme}
-          onPreviewEmotion={handlePreviewEmotion}
-          onSelectMaterial={(m) => handleAppearanceChange({ capsuleMaterial: m })}
-          onResumeFromPause={() => handleAppearanceChange({ islandPaused: false })}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <LandingSection
+            isDark={isDark}
+            expanded={expanded}
+            isRecording={isRecording}
+            currentTheme={currentTheme}
+            activeEmotion={effectiveEmotion}
+            appearance={appearance}
+            engineConfig={engineConfig}
+            activeEngineBadge={activeEngineBadge}
+            activeBadgeDotHex={activeBadgeDotHex}
+            onToggleRecord={handleToggleRecord}
+            onPickFile={handlePickFile}
+            onOpenEngineTab={handleOpenEngineTab}
+            onOpenWindowsTab={handleOpenWindowsTab}
+            onOpenInfoTab={handleOpenInfoTab}
+            onOpenAppearanceTab={handleOpenAppearanceTab}
+            onOpenToolsTab={handleOpenToolsTab}
+            onOpenAccountTab={handleOpenAccountTab}
+            onOpenOnboarding={handleOpenOnboarding}
+            onTestLiveState={handleTestLiveState}
+            onSelectTheme={handleSelectQuickTheme}
+            onSelectEyeStyle={handleSelectEyeStyle}
+            onPreviewEmotion={handlePreviewEmotion}
+            onSelectMaterial={handleSelectMaterial}
+            onToggleDesktopTheme={handleToggleDesktopTheme}
+            onResumeFromPause={handleResumeFromPause}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Quiet corner theme switch (hidden in transparent desktop app mode) */}
       {!isDesktopOverlay && (
       <button
         type="button"
-        onClick={() => handleAppearanceChange({ desktopTheme: isDark ? "light" : "dark" })}
+        onClick={handleToggleDesktopTheme}
         aria-label={isDark ? "تغییر پس‌زمینه به روشن" : "تغییر پس‌زمینه به تیره"}
         title={isDark ? "پس‌زمینه روشن" : "پس‌زمینه تیره"}
         className={`fixed bottom-5 left-5 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border transition-colors cursor-pointer ${
@@ -1835,17 +2016,21 @@ export default function App() {
         </div>
       )}
 
-      {/* First-run 3-step Onboarding Wizard */}
-      <OnboardingModal
-        open={onboardingOpen}
-        isDesktopOverlay={isDesktopOverlay}
-        appearance={appearance}
-        engineConfig={engineConfig}
-        onAppearanceChange={handleAppearanceChange}
-        onEngineConfigChange={handleEngineConfigChange}
-        onClose={() => setOnboardingOpen(false)}
-        onNotify={notify}
-      />
+      {/* First-run 3-step Onboarding Wizard (lazy loaded only when opened) */}
+      {onboardingOpen && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            open={onboardingOpen}
+            isDesktopOverlay={isDesktopOverlay}
+            appearance={appearance}
+            engineConfig={engineConfig}
+            onAppearanceChange={handleAppearanceChange}
+            onEngineConfigChange={handleEngineConfigChange}
+            onClose={handleCloseOnboarding}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

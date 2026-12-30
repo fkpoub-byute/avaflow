@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { ParticleKind } from "../data/themes";
 import {
   drawBlossom,
@@ -34,7 +34,7 @@ interface Particle {
   variant: number; // 0, 1, 2 for mixed authentic motifs per theme
 }
 
-export function SeasonalCanvas({
+export const SeasonalCanvas = memo(function SeasonalCanvas({
   kind,
   colors,
   intensity,
@@ -407,7 +407,7 @@ export function SeasonalCanvas({
     return () => {
       running = false;
       window.removeEventListener("resize", resize);
-      window.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.cancelAnimationFrame(rafId);
     };
   }, [kind, colors, intensity, paused, ecoMode]);
@@ -421,4 +421,4 @@ export function SeasonalCanvas({
       className="fixed inset-0 z-10 pointer-events-none select-none"
     />
   );
-}
+});

@@ -3,32 +3,65 @@
  */
 export function normalizePersianText(input: string): string {
   if (!input) return input;
-  let out = input
+
+  // Protect URLs, emails, and inline code so punctuation/spacing rules never corrupt them
+  const protectedTokens: string[] = [];
+  let out = input.replace(
+    /https?:\/\/[^\s]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+    (match) => {
+      const token = `\uE000${protectedTokens.length}\uE001`;
+      protectedTokens.push(match);
+      return token;
+    },
+  );
+
+  out = out
     // Standardize Arabic letters to Persian
     .replace(/\u064a/g, "ی")
     .replace(/\u0649/g, "ی")
     .replace(/\u0643/g, "ک")
-    // Normalize Arabic punctuation spaces
+    .replace(/\u0629/g, "ه")
+    .replace(/\u06c0/g, "ه\u200cی")
+    // Normalize horizontal spaces & punctuation spacing
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([،؛؟!.])/g, "$1")
-    .replace(/([،؛؟!])([^\s\d،؛؟!.)\]"»])/g, "$1 $2");
+    .replace(/([،؛؟!])([^\s\d،؛؟!.)\]"»\uE001])/g, "$1 $2");
 
-  // Half-space (ZWNJ) for common prefixes: می / نمی
-  out = out.replace(/(^|[\s\u200c(«])(ن?می)\s+([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])/g, "$1$2\u200c$3");
+  // Half-space (ZWNJ) for verb prefixes: می / نمی
+  out = out.replace(
+    /(^|[\s\u200c(«])(ن?می)\s+(?=[آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])/g,
+    "$1$2\u200c",
+  );
 
-  // Half-space for common suffixes: ها / های / هایی / هایم / هایت / هایش / تر / ترین
+  // Half-space for plural & comparative suffixes
   out = out.replace(
     /([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s+(ها(?:ی(?:ی|م|ت|ش|مان|تان|شان)?)?|تر(?:ین)?)(?=[\s،؛؟!.)\]»]|$)/g,
     "$1\u200c$2",
   );
 
-  // Clean stray spaces around newlines and trim lines
+  // Half-space for vowel-final clitics after ه (e.g. خانه ام -> خانه‌ام)
+  out = out.replace(
+    /([ه])\s+(ای|ام|ات|اش|اند)(?=[\s،؛؟!.)\]»]|$)/g,
+    "$1\u200c$2",
+  );
+
+  // Clean duplicate ZWNJs and spaces adjacent to ZWNJ
+  out = out
+    .replace(/\u200c{2,}/g, "\u200c")
+    .replace(/[ \t]*\u200c[ \t]*/g, "\u200c");
+
+  // Remove stray spaces between Persian and Latin words where needed? Keep single clean space
   out = out
     .split("\n")
     .map((line) => line.trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+
+  // Restore protected URLs and emails
+  if (protectedTokens.length > 0) {
+    out = out.replace(/\uE000(\d+)\uE001/g, (_m, idx) => protectedTokens[Number(idx)] ?? "");
+  }
 
   return out;
 }

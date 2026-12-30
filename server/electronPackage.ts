@@ -6,7 +6,7 @@ const PACKAGE_JSON = JSON.stringify(
   {
     name: "avaflow-desktop",
     productName: "AvaFlow",
-    version: "2.2.1",
+    version: "3.0.1",
     description: "Ava Flow (آوا فلو) Dynamic Island Speech-to-Text for Windows",
     main: "electron/main.cjs",
     scripts: {
@@ -223,9 +223,9 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { execFile, spawn } = require("child_process");
+const { execFile, execFileSync, spawn } = require("child_process");
 
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "3.0.1";
 const GITHUB_OWNER = "fkpoub-byute";
 const GITHUB_REPO = "avaflow";
 const GITHUB_FALLBACK_REPO = "avaflow-releases";
@@ -1112,7 +1112,7 @@ function downloadWithRedirects(
                 } catch {
                   sha256 = "";
                 }
-                if (expectedSha256 && sha256 && sha256.toLowerCase() !== expectedSha256) {
+                if (expectedSha256 && (!sha256 || sha256.toLowerCase() !== expectedSha256)) {
                   try { fs.unlinkSync(destPath); } catch {}
                   return reject(new Error("عدم تطابق امضای SHA-256 فایل دانلودشده. لطفاً دوباره دانلود کنید."));
                 }
@@ -1188,7 +1188,7 @@ function fetchJsonText(url) {
       url,
       {
         headers: {
-          "User-Agent": "AvaFlow-Desktop/2.2",
+          "User-Agent": "AvaFlow-Desktop/3.0.1",
           Accept: "application/vnd.github+json",
         },
         timeout: 12000,
@@ -1452,25 +1452,75 @@ async function runLocalWhisperTranscription(body) {
   const rawMime = String(body.mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
   const inputExt = rawMime.includes("wav") ? ".wav" : rawMime.includes("mp3") || rawMime.includes("mpeg") ? ".mp3" : rawMime.includes("ogg") ? ".ogg" : rawMime.includes("mp4") || rawMime.includes("m4a") ? ".m4a" : ".webm";
   const inputPath = path.join(os.tmpdir(), tmpId + inputExt);
-  const wavPath = path.join(os.tmpdir(), tmpId + ".wav");
+  const wavPath = path.join(os.tmpdir(), tmpId + "_16k.wav");
   const outPrefix = path.join(os.tmpdir(), tmpId + "_out");
 
   try {
     const cleanedBase64 = stripBase64Prefix(body.audioBase64);
-    fs.writeFileSync(inputPath, Buffer.from(cleanedBase64, "base64"));
+    const inputBuf = Buffer.from(cleanedBase64, "base64");
+    fs.writeFileSync(inputPath, inputBuf);
 
-    await new Promise((resolve, reject) => {
-      execFile(
-        ffmpegBin,
-        ["-y", "-i", inputPath, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wavPath],
-        { timeout: 60000, windowsHide: true },
-        (err) => (err ? reject(new Error("خطا در تبدیل فایل صوتی توسط ffmpeg")) : resolve()),
-      );
-    });
+    // Fast path: skip ffmpeg if input is already 16kHz mono 16-bit PCM WAV
+    let targetWav = wavPath;
+    const isPcm16kMonoWav =
+      inputExt === ".wav" &&
+      inputBuf.length > 44 &&
+      inputBuf.toString("ascii", 0, 4) === "RIFF" &&
+      inputBuf.toString("ascii", 8, 12) === "WAVE" &&
+      inputBuf.readUInt16LE(20) === 1 &&
+      inputBuf.readUInt16LE(22) === 1 &&
+      inputBuf.readUInt32LE(24) === 16000 &&
+      inputBuf.readUInt16LE(34) === 16;
 
-    const args = ["-m", modelPath, "-f", wavPath, "-otxt", "-of", outPrefix, "-nt"];
-    const langCode = String(body.language || "fa-IR").toLowerCase().startsWith("en") ? "en" : "fa";
+    if (isPcm16kMonoWav) {
+      targetWav = inputPath;
+    } else {
+      await new Promise((resolve, reject) => {
+        execFile(
+          ffmpegBin,
+          [
+            "-y",
+            "-loglevel", "error",
+            "-i", inputPath,
+            "-vn",
+            "-af", "highpass=f=80,lowpass=f=7600",
+            "-ar", "16000",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            wavPath,
+          ],
+          { timeout: 60000, windowsHide: true },
+          (err) => (err ? reject(new Error("خطا در تبدیل فایل صوتی توسط ffmpeg")) : resolve()),
+        );
+      });
+    }
+
+    const cpuCount = (os.cpus() || []).length || 4;
+    const optimalThreads = Math.max(2, Math.min(cpuCount - 1, 16));
+    const args = [
+      "-m", modelPath,
+      "-f", targetWav,
+      "-t", String(optimalThreads),
+      "-bs", "1",
+      "-bo", "1",
+      "-tp", "0.0",
+      "-nf",
+      "-mc", "0",
+      "-otxt",
+      "-of", outPrefix,
+      "-nt",
+    ];
+
+    const rawLang = String(body.language || "auto").toLowerCase();
+    const langCode = rawLang.startsWith("en") ? "en" : rawLang.startsWith("fa") ? "fa" : "auto";
     args.push("-l", langCode);
+
+    // Help Whisper keep English technical terms in Latin script and numbers as digits
+    if (langCode === "auto") {
+      args.push("--prompt", "متن فارسی با کلمات تخصصی انگلیسی مثل API, GitHub, React و اعداد 123 و 2026.");
+    } else if (langCode === "fa") {
+      args.push("--prompt", "متن فارسی روان با املای درست، اصطلاحات انگلیسی مثل API و اعداد 123.");
+    }
 
     await new Promise((resolve, reject) => {
       const child = spawn(whisperBin, args, { windowsHide: true });
@@ -1527,7 +1577,9 @@ function startLocalHttpServer() {
         }
 
         res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("X-Frame-Options", "DENY");
         res.setHeader("Referrer-Policy", "no-referrer");
+        res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
 
         const urlObj = new URL(req.url || "/", \`http://127.0.0.1:\${LOCAL_PORT}\`);
         const reqPath = decodeURIComponent(urlObj.pathname);
@@ -1803,19 +1855,29 @@ function createOverlayWindow() {
 
   const localOrigin = \`http://127.0.0.1:\${LOCAL_PORT}\`;
   mainWindow.loadURL(\`\${localOrigin}/?desktop=1\`);
-  mainWindow.once("ready-to-show", () => {
+  const isAutoStartLaunch = Array.isArray(process.argv) && process.argv.includes("--autostart");
+  const revealOverlayWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.showInactive();
     mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
     mainWindow.moveTop();
+  };
+  mainWindow.once("ready-to-show", () => {
+    if (isAutoStartLaunch) {
+      // Allow Windows shell / DPI scaling to finish settling after login
+      setTimeout(revealOverlayWindow, 900);
+    } else {
+      revealOverlayWindow();
+    }
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\\/\\//i.test(url)) shell.openExternal(url);
+    if (/^https:\\/\\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (!String(url || "").startsWith(localOrigin)) {
       event.preventDefault();
-      if (/^https?:\\/\\//i.test(url)) shell.openExternal(url);
+      if (/^https:\\/\\//i.test(url)) shell.openExternal(url);
     }
   });
   mainWindow.on("closed", () => {
@@ -1983,7 +2045,54 @@ function applyIgnoreMouse() {
 
 let rebuildTrayMenuFn = null;
 
+const WIN_RUN_REG_KEY = "HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run";
+const WIN_RUN_REG_VALUE = "AvaFlow";
+
+function hasWindowsRunRegistry() {
+  if (process.platform !== "win32") return false;
+  try {
+    execFileSync("reg.exe", ["query", WIN_RUN_REG_KEY, "/v", WIN_RUN_REG_VALUE], {
+      windowsHide: true,
+      stdio: "ignore",
+      timeout: 4000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setWindowsRunRegistry(enabled) {
+  if (process.platform !== "win32") return false;
+  try {
+    if (enabled) {
+      const cmd = \`"\${process.execPath}" --autostart\`;
+      execFileSync(
+        "reg.exe",
+        ["add", WIN_RUN_REG_KEY, "/v", WIN_RUN_REG_VALUE, "/t", "REG_SZ", "/d", cmd, "/f"],
+        { windowsHide: true, stdio: "ignore", timeout: 4000 },
+      );
+    } else {
+      try {
+        execFileSync(
+          "reg.exe",
+          ["delete", WIN_RUN_REG_KEY, "/v", WIN_RUN_REG_VALUE, "/f"],
+          { windowsHide: true, stdio: "ignore", timeout: 4000 },
+        );
+      } catch {
+        // Value already absent
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getAutoStartEnabled() {
+  if (process.platform === "win32") {
+    if (hasWindowsRunRegistry()) return true;
+  }
   try {
     const info = app.getLoginItemSettings({ path: process.execPath, args: ["--autostart"] });
     if (typeof info?.openAtLogin === "boolean") return info.openAtLogin;
@@ -1995,18 +2104,31 @@ function getAutoStartEnabled() {
 
 function setAutoStartEnabled(enabled) {
   const next = Boolean(enabled);
+  let loginItemOk = false;
+  let registryOk = false;
+  let lastErr = null;
   try {
     app.setLoginItemSettings({
       openAtLogin: next,
       path: process.execPath,
       args: ["--autostart"],
     });
-    writeSettings({ startAtLogin: next });
-    if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
-    return { ok: true, enabled: next };
+    loginItemOk = true;
   } catch (err) {
-    return { ok: false, error: "خطا در تغییر تنظیمات استارت‌آپ ویندوز: " + String(err?.message || err) };
+    lastErr = err;
   }
+  if (process.platform === "win32") {
+    registryOk = setWindowsRunRegistry(next);
+  }
+  if (!loginItemOk && !registryOk) {
+    return {
+      ok: false,
+      error: "خطا در تغییر تنظیمات استارت‌آپ ویندوز: " + String(lastErr?.message || lastErr || "unknown"),
+    };
+  }
+  writeSettings({ startAtLogin: next });
+  if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
+  return { ok: true, enabled: next };
 }
 
 let activeHotkeyAccelerator = "CommandOrControl+Space";
@@ -2789,11 +2911,18 @@ function stopWin32Worker() {
 }
 
 function buildWin32WorkerScript() {
+  const dllCachePath = path.join(CONFIG_DIR, "ava-injector-v2.dll").replace(/'/g, "''");
   return [
     "[Console]::InputEncoding = [System.Text.Encoding]::UTF8",
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
     "$ErrorActionPreference = 'Stop'",
-    "Add-Type -TypeDefinition @'",
+    "$dllPath = '" + dllCachePath + "'",
+    "$loaded = $false",
+    "if (Test-Path -LiteralPath $dllPath) {",
+    "  try { Add-Type -Path $dllPath; $null = [AvaInjector]; $loaded = $true } catch { $loaded = $false }",
+    "}",
+    "if (-not $loaded) {",
+    "  $csSource = @'",
     "using System;",
     "using System.Text;",
     "using System.Threading;",
@@ -3010,6 +3139,13 @@ function buildWin32WorkerScript() {
     "  }",
     "}",
     "'@",
+    "  try {",
+    "    Add-Type -TypeDefinition $csSource -OutputAssembly $dllPath -OutputType Library | Out-Null",
+    "    Add-Type -Path $dllPath",
+    "  } catch {",
+    "    Add-Type -TypeDefinition $csSource",
+    "  }",
+    "}",
     "Write-Output 'READY'",
     "$script:mediaState = 'uninit'",
     "$script:asTaskGeneric = $null",
@@ -3171,7 +3307,7 @@ function ensureWin32Worker() {
   }
 }
 
-function waitForWin32Ready(timeoutMs = 10000) {
+function waitForWin32Ready(timeoutMs = 18000) {
   if (win32WorkerReady) return Promise.resolve(true);
   ensureWin32Worker();
   return new Promise((resolve) => {
@@ -3180,26 +3316,28 @@ function waitForWin32Ready(timeoutMs = 10000) {
       if (win32WorkerReady) {
         clearInterval(tick);
         resolve(true);
-      } else if (!win32Worker || Date.now() - started >= timeoutMs) {
+      } else if (Date.now() - started >= timeoutMs) {
         clearInterval(tick);
         resolve(false);
+      } else if (!win32Worker) {
+        ensureWin32Worker();
       }
     }, 80);
   });
 }
 
-function sendWin32Command(payload, timeoutMs = 5500) {
+function sendWin32Command(payload, timeoutMs = 6500) {
   return new Promise((resolve) => {
     const run = async () => {
-      const ready = await waitForWin32Ready(10000);
+      const ready = await waitForWin32Ready(18000);
       const child = ensureWin32Worker();
       if (!ready || !child || !child.stdin || child.stdin.destroyed) {
-        return resolve({ ok: false, error: "موتور تزریق ویندوز آماده نیست (متن در کلیپ‌بورد کپی شد)." });
+        return resolve({ ok: false, error: "worker-not-ready" });
       }
       const id = String(++win32ReqSeq);
       const timer = setTimeout(() => {
         win32Pending.delete(id);
-        resolve({ ok: false, error: "مهلت تزریق تمام شد (متن در کلیپ‌بورد کپی شد)." });
+        resolve({ ok: false, error: "worker-timeout" });
       }, timeoutMs);
       win32Pending.set(id, { resolve, timer });
       try {
@@ -3211,6 +3349,23 @@ function sendWin32Command(payload, timeoutMs = 5500) {
       }
     };
     run();
+  });
+}
+
+function directSendCtrlVFallbackWin32() {
+  return new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle", "Hidden",
+        "-Command",
+        "Start-Sleep -Milliseconds 130; $ws = New-Object -ComObject WScript.Shell; $ws.SendKeys('^v')",
+      ],
+      { timeout: 4500, windowsHide: true },
+      (err) => resolve(!err),
+    );
   });
 }
 
@@ -3240,10 +3395,16 @@ async function injectTextWin32({ targetHwnd, text, mode }) {
       mode: mode || "paste",
       textB64,
     },
-    6500,
+    7500,
   );
   if (!resp || !resp.ok || !resp.raw) {
-    return { ok: false, error: resp?.error || "عدم پاسخ‌گویی سرویس تزریق ویندوز" };
+    // Immediate fallback so text is still pasted even if the worker DLL is still warming up
+    const pasted = await directSendCtrlVFallbackWin32();
+    if (pasted) {
+      logEvent("info", "Direct WScript Ctrl+V fallback succeeded");
+      return { ok: true, targetProcess: "", targetTitle: lastExternalTitle || "", sentCount: 1, method: "wscript-ctrl-v-fallback" };
+    }
+    return { ok: false, error: "تزریق مستقیم انجام نشد؛ متن در کلیپ‌بورد کپی شد (Ctrl+V بزنید)." };
   }
   const parts = String(resp.raw).split("|");
   const status = parts[0];
@@ -3255,6 +3416,10 @@ async function injectTextWin32({ targetHwnd, text, mode }) {
     return { ok: false, uipiBlocked: true, targetProcess, targetTitle };
   }
   if (status === "ERR") {
+    const pasted = await directSendCtrlVFallbackWin32();
+    if (pasted) {
+      return { ok: true, targetProcess, targetTitle: lastExternalTitle || "", sentCount: 1, method: "wscript-ctrl-v-fallback" };
+    }
     return { ok: false, targetProcess, targetTitle, error: "پنجره فعالی برای تزریق متن پیدا نشد؛ متن در کلیپ‌بورد کپی شد." };
   }
   return { ok: status === "OK", targetProcess, targetTitle, sentCount, method };
@@ -3291,12 +3456,34 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function findSetupExeAsset(rel) {
+let directAssetSha256 = "";
+
+const ALLOWED_UPDATE_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "codeload.github.com",
+]);
+
+function isTrustedUpdateHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return ALLOWED_UPDATE_HOSTS.has(h) || h.endsWith(".githubusercontent.com");
+}
+
+function findSetupExeAssetInfo(rel) {
   const assets = Array.isArray(rel?.assets) ? rel.assets : [];
-  const exact = assets.find((a) => String(a?.name || "").toLowerCase() === "avaflow-setup.exe" && a?.browser_download_url);
-  if (exact) return String(exact.browser_download_url);
-  const anyExe = assets.find((a) => String(a?.name || "").toLowerCase().endsWith(".exe") && a?.browser_download_url);
-  return anyExe ? String(anyExe.browser_download_url) : "";
+  const chosen =
+    assets.find((a) => String(a?.name || "").toLowerCase() === "avaflow-setup.exe" && a?.browser_download_url) ||
+    assets.find((a) => String(a?.name || "").toLowerCase().endsWith(".exe") && a?.browser_download_url);
+  if (!chosen) return { url: "", sha256: "" };
+  const rawDigest = String(chosen.digest || "").trim().toLowerCase();
+  const sha256 = rawDigest.startsWith("sha256:") ? rawDigest.slice(7).trim() : "";
+  return { url: String(chosen.browser_download_url), sha256 };
+}
+
+function findSetupExeAsset(rel) {
+  return findSetupExeAssetInfo(rel).url;
 }
 
 async function fetchLatestReleaseMeta() {
@@ -3318,7 +3505,7 @@ async function fetchLatestReleaseMeta() {
   throw lastErr || new Error("HTTP 404");
 }
 
-function downloadInstallerHttps(url, destPath, onProgress, maxRedirects = 10) {
+function downloadInstallerHttps(url, destPath, onProgress, expectedSha256 = "", maxRedirects = 10) {
   return new Promise((resolve, reject) => {
     const tmpPath = destPath + ".part";
     const cleanupTmp = () => {
@@ -3336,6 +3523,10 @@ function downloadInstallerHttps(url, destPath, onProgress, maxRedirects = 10) {
       if (parsed.protocol !== "https:") {
         cleanupTmp();
         return reject(new Error("Refused non-HTTPS update URL"));
+      }
+      if (!isTrustedUpdateHost(parsed.hostname)) {
+        cleanupTmp();
+        return reject(new Error("Refused untrusted update host"));
       }
 
       const req = https.get(
@@ -3382,12 +3573,28 @@ function downloadInstallerHttps(url, destPath, onProgress, maxRedirects = 10) {
           res.pipe(out);
 
           out.on("finish", () => {
-            out.close(() => {
+            out.close(async () => {
               try {
                 const stat = fs.statSync(tmpPath);
                 if (!stat || stat.size < 1024 * 1024) {
                   cleanupTmp();
                   return reject(new Error("Downloaded installer is incomplete or invalid"));
+                }
+                // Verify Windows PE executable magic bytes ('MZ')
+                const fd = fs.openSync(tmpPath, "r");
+                const head = Buffer.alloc(2);
+                fs.readSync(fd, head, 0, 2, 0);
+                fs.closeSync(fd);
+                if (head[0] !== 0x4d || head[1] !== 0x5a) {
+                  cleanupTmp();
+                  return reject(new Error("Downloaded file is not a valid Windows executable"));
+                }
+                if (expectedSha256) {
+                  const actualSha = await computeFileSha256(tmpPath);
+                  if (!actualSha || actualSha.toLowerCase() !== expectedSha256.toLowerCase()) {
+                    cleanupTmp();
+                    return reject(new Error("Update installer SHA-256 verification failed"));
+                  }
                 }
                 if (fs.existsSync(destPath)) {
                   try { fs.unlinkSync(destPath); } catch {}
@@ -3543,8 +3750,12 @@ async function checkForUpdatesNow() {
     const { rel, repoUrl } = await fetchLatestReleaseMeta();
     const latestTag = String(rel?.tag_name || "").replace(/^v/i, "");
     const releaseUrl = rel?.html_url || repoUrl + "/releases";
-    const assetUrl = findSetupExeAsset(rel);
-    if (assetUrl) directAssetUrl = assetUrl;
+    const assetInfo = findSetupExeAssetInfo(rel);
+    const assetUrl = assetInfo.url;
+    if (assetUrl) {
+      directAssetUrl = assetUrl;
+      directAssetSha256 = assetInfo.sha256;
+    }
 
     if (latestTag && compareSemver(latestTag, APP_VERSION) > 0) {
       updateMethod = "direct-exe";
@@ -3605,10 +3816,16 @@ async function downloadUpdateNow(opts) {
   // 2) Direct HTTPS download of AvaFlow-Setup.exe + silent in-place self-install
   try {
     let url = directAssetUrl;
+    let expectedSha = directAssetSha256;
     if (!url) {
       const { rel, repoUrl } = await fetchLatestReleaseMeta();
-      url = findSetupExeAsset(rel);
-      if (url) directAssetUrl = url;
+      const assetInfo = findSetupExeAssetInfo(rel);
+      url = assetInfo.url;
+      expectedSha = assetInfo.sha256;
+      if (url) {
+        directAssetUrl = url;
+        directAssetSha256 = expectedSha;
+      }
       if (rel?.html_url) emitUpdaterStatus({ releaseUrl: rel.html_url });
       else emitUpdaterStatus({ releaseUrl: repoUrl + "/releases" });
     }
@@ -3624,7 +3841,7 @@ async function downloadUpdateNow(opts) {
         percent: pct,
         message: "در حال دانلود خودکار نصب‌کننده... " + pct + "%",
       });
-    });
+    }, expectedSha);
 
     downloadedInstallerPath = destPath;
     updateMethod = "direct-exe";
@@ -3869,11 +4086,19 @@ app.whenReady().then(async () => {
   startOrStopRulesWatcher();
   startLiveStateWatcher();
   if (process.platform === "win32") {
-    setTimeout(() => ensureWin32Worker(), 1800);
+    setTimeout(() => ensureWin32Worker(), 400);
   }
   checkRulesOnce().catch(() => {});
   initAutoUpdater();
   registerGlobalHotkey(activeHotkeyAccelerator);
+
+  if (process.platform === "win32" && app.isPackaged && s.startAtLogin) {
+    try {
+      setAutoStartEnabled(true);
+    } catch {
+      // ignore boot re-sync failure
+    }
+  }
 
   if (s.autoUpdateEnabled !== false) {
     setTimeout(() => {
@@ -4007,23 +4232,22 @@ if not exist "node_modules\\electron" (
 start "" cmd /c "npm start"
 `;
 
-const README_FA = `آوا فلو (Ava Flow Desktop v2.2.1) - نسخه دسکتاپ تجاری ویندوز
+const README_FA = `آوا فلو (Ava Flow Desktop v3.0.1) - نسخه دسکتاپ تجاری ویندوز
 ================================================================
 
-ویژگی‌های نسخه ۲.۲.۰:
+ویژگی‌های نسخه ۳.۰.۱:
+- حذف تب «به‌زودی» و پاک‌سازی یادداشت‌های داخلی توسعه‌دهنده از رابط کاربری
+- افزودن تأییدیه و پیام دلیل هنگام شارژ/تعدیل دستی کاربران + اعلان داخل حساب و امکان لغو مستقل هر شارژ
+- سوالات متداول جامع (۱۶ سوال دسته‌بندی‌شده) با مدیریت و به‌روزرسانی لحظه‌ای از پنل ادمین
+- رفع پایداری راه‌اندازی خودکار در ویندوز (همگام‌سازی رجیستری Run + بررسی مجدد هنگام بوت)
+- افزایش محسوس سرعت تبدیل صوت به متن لوکال (whisper.cpp چند‌هسته‌ای) و ابری + تشخیص هوشمند فارسی-انگلیسی
+- بسته‌های زمانی دائمی بدون تاریخ انقضا (دقیقه/ثانیه واقعی)، کد تخفیف و پنل مدیریت
 - آپدیت خودکار از مخزن GitHub (https://github.com/fkpoub-byute/avaflow) با electron-updater
-- تزریق مستقیم متن به Word و هر برنامه فعال ویندوز با Win32 SendInput + بازیابی فوکوس پنجره قبلی (HWND)
 - رمزنگاری کلیدهای API با Windows DPAPI (Electron safeStorage)
-- دانلود مدل با ادامه خودکار (HTTP Range Resume)، محدودیت پهنای باند و بررسی SHA-256
-- تشخیص هوشمند تمام‌صفحه (بازی، فیلم، ارائه) + لیست استثناء .EXE
-- انتخاب نمایشگر در سیستم‌های چندمانیتوره با تنظیم DPI
-- میانبر سراسری قابل شخصی‌سازی با محافظت در برابر تداخل کلیدها
-- هماهنگی خودکار تم‌ها با تقویم شمسی (رویدادها، فصول و تم‌های مینیمال)
-- فایل GitHub Actions آماده (.github/workflows/release-windows.yml) برای ساخت خودکار EXE و انتشار Release
 
 نحوه انتشار آپدیت خودکار در GitHub:
 1. محتویات این پوشه را در مخزن github.com/fkpoub-byute/avaflow قرار دهید.
-2. یک تگ با فرمت v2.2.0 یا جدیدتر Push کنید (مثلاً: git tag v2.2.1 && git push --tags).
+2. یک تگ جدید Push کنید (مثلاً: git tag v3.0.1 && git push --tags).
 3. GitHub Actions به‌صورت خودکار AvaFlow-Setup.exe و latest.yml را منتشر می‌کند و کاربران به‌صورت خودکار آپدیت می‌شوند.
 
 پشتیبانی و گزارش باگ: ali.1600.ashrafi@gmail.com
@@ -4045,7 +4269,7 @@ const CODE_SIGNING_GUIDE_FA = `راهنمای امضای دیجیتال نصاب
 4. دو Secret زیر را اضافه کنید:
    - CSC_LINK : مقدار Base64 فایل .pfx
    - CSC_KEY_PASSWORD : رمز عبور فایل .pfx
-5. از این به بعد با Push هر تگ جدید (مثلاً git tag v2.2.1 && git push --tags)،
+5. از این به بعد با Push هر تگ جدید (مثلاً git tag v3.0.1 && git push --tags)،
    فایل AvaFlow-Setup.exe به‌صورت خودکار با الگوریتم SHA-256 امضای دیجیتال می‌شود.
    (اگر این دو Secret تنظیم نشده باشند، بیلد همچنان بدون خطا و به‌صورت Unsigned ساخته می‌شود.)
 

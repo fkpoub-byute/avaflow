@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   LED_PALETTES,
   type DotShape,
@@ -24,6 +24,8 @@ interface DotMatrixFaceProps {
   width?: number;
   height?: number;
   paused?: boolean;
+  inkColor?: string;
+  isLightSurface?: boolean;
   onClick?: () => void;
   className?: string;
 }
@@ -85,7 +87,7 @@ function drawDot(
   ctx.fill();
 }
 
-export function DotMatrixFace({
+export const DotMatrixFace = memo(function DotMatrixFace({
   emotion,
   eyeStyle,
   dotShape = "circle",
@@ -101,6 +103,8 @@ export function DotMatrixFace({
   width = 148,
   height = 44,
   paused = false,
+  inkColor,
+  isLightSurface = false,
   onClick,
   className = "",
 }: DotMatrixFaceProps) {
@@ -119,6 +123,8 @@ export function DotMatrixFace({
     followCursor,
     ecoMode,
     paused,
+    inkColor,
+    isLightSurface,
   });
 
   stateRef.current = {
@@ -135,6 +141,8 @@ export function DotMatrixFace({
     followCursor,
     ecoMode,
     paused,
+    inkColor,
+    isLightSurface,
   };
 
   const pointerRef = useRef({ x: 0, y: 0, targetX: 0, targetY: 0 });
@@ -259,6 +267,8 @@ export function DotMatrixFace({
         frequencyBins: bins,
         followCursor: gaze,
         ecoMode: eco,
+        inkColor: surfaceInk,
+        isLightSurface: lightBg,
       } = stateRef.current;
 
       const isActiveEmo =
@@ -355,34 +365,44 @@ export function DotMatrixFace({
         blink.amount *= 0.65;
       }
 
-      const palette = LED_PALETTES[colorId];
-      let activeHex = palette.primary;
-      if (emo === "error") activeHex = "#FB7185";
-      else if (emo === "love") activeHex = "#FB7185";
-      else if (emo === "music") activeHex = "#A78BFA";
-      else if (emo === "offline") activeHex = "#F59E0B";
-      else if (emo === "online") activeHex = "#34D399";
-      else if (emo === "starry" && colorId === "ice") activeHex = "#FDE047";
-      else if (emo === "proud" && colorId === "ice") activeHex = "#FBBF24";
-      else if (emo === "pout" && colorId === "ice") activeHex = "#FDA4AF";
-      else if (emo === "silly" && colorId === "ice") activeHex = "#67E8F9";
-      else if (emo === "excited" && colorId === "ice") activeHex = "#34D399";
+      const palette = LED_PALETTES[colorId] || LED_PALETTES.ice;
+      const safeInkHex =
+        surfaceInk && /^#[0-9a-fA-F]{6}$/.test(surfaceInk.trim()) ? surfaceInk.trim() : "#18181B";
+      let activeHex = lightBg ? safeInkHex : palette.primary;
+      if (emo === "error") activeHex = lightBg ? "#DC2626" : "#FB7185";
+      else if (emo === "love") activeHex = lightBg ? "#E11D48" : "#FB7185";
+      else if (emo === "music") activeHex = lightBg ? "#7C3AED" : "#A78BFA";
+      else if (emo === "offline") activeHex = lightBg ? "#D97706" : "#F59E0B";
+      else if (emo === "online") activeHex = lightBg ? "#059669" : "#34D399";
+      else if (emo === "starry" && colorId === "ice") activeHex = lightBg ? "#B45309" : "#FDE047";
+      else if (emo === "proud" && colorId === "ice") activeHex = lightBg ? "#D97706" : "#FBBF24";
+      else if (emo === "pout" && colorId === "ice") activeHex = lightBg ? "#E11D48" : "#FDA4AF";
+      else if (emo === "silly" && colorId === "ice") activeHex = lightBg ? "#0284C7" : "#67E8F9";
+      else if (emo === "excited" && colorId === "ice") activeHex = lightBg ? "#059669" : "#34D399";
       const [ar, ag, ab] = hexToRgb(activeHex);
       const [br, bg, bb] = hexToRgb(
         emo === "music"
-          ? "#2DD4BF"
+          ? lightBg
+            ? "#0D9488"
+            : "#2DD4BF"
           : emo === "offline"
-            ? "#FB7185"
+            ? lightBg
+              ? "#E11D48"
+              : "#FB7185"
             : emo === "online"
-              ? "#A7F3D0"
+              ? lightBg
+                ? "#059669"
+                : "#A7F3D0"
               : emo === "love" || emo === "shy" || emo === "pout" || emo === "silly"
-                ? "#FB7185"
+                ? lightBg
+                  ? "#E11D48"
+                  : "#FB7185"
                 : blushHex,
       );
 
       const gxOff = p.x * (cols * 0.085);
       const gyOff = p.y * (rows * 0.11);
-      const glowFactor = eco ? 0 : clamp01(glowPct / 100);
+      const glowFactor = eco || lightBg ? 0 : clamp01(glowPct / 100);
       const breath = Math.sin(t * 2.1) * 0.08;
 
       // Subtle playful head bob in dot units on lively emotions
@@ -914,7 +934,7 @@ export function DotMatrixFace({
       }
 
       // 1 single draw call for all ~250 dim matrix dots!
-      ctx.fillStyle = palette.dim;
+      ctx.fillStyle = lightBg ? "rgba(15, 23, 42, 0.11)" : palette.dim;
       ctx.fill();
 
       // Batched glow & active dot passes (8 draw calls max instead of ~220 fill calls!)
@@ -1026,4 +1046,4 @@ export function DotMatrixFace({
       className={`select-none ${onClick ? "cursor-pointer" : ""} ${className}`}
     />
   );
-}
+});

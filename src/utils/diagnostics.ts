@@ -2,7 +2,7 @@ import type { AppearanceConfig, EngineConfig, HardwareProfile } from "../types/a
 import type { DesktopDiagnostics } from "../types/desktop";
 import { getActiveEngineBadge } from "./customProvider";
 
-export const APP_VERSION = "2.2.0";
+export const APP_VERSION = "3.0.1";
 export const SUPPORT_EMAIL = "ali.1600.ashrafi@gmail.com";
 export const GITHUB_REPO_URL = "https://github.com/fkpoub-byute/avaflow";
 

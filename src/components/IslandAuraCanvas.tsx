@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import type { ParticleKind } from "../data/themes";
 import {
   drawBlossom,
@@ -38,7 +38,7 @@ interface Drop {
  * Lightweight seasonal particle layer anchored directly to the Dynamic Island edges.
  * Uses authentic crystalline snowflakes, blossoms, maple leaves, pomegranate seeds, embers, etc.
  */
-export function IslandAuraCanvas({
+export const IslandAuraCanvas = memo(function IslandAuraCanvas({
   kind,
   colors,
   enabled,
@@ -305,7 +305,7 @@ export function IslandAuraCanvas({
 
     return () => {
       running = false;
-      window.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.cancelAnimationFrame(rafId);
     };
   }, [kind, colors, enabled, paused, ecoMode]);
@@ -321,4 +321,4 @@ export function IslandAuraCanvas({
       }`}
     />
   );
-}
+});

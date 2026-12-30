@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AudioLines,
   Check,
   ChevronDown,
   ChevronUp,
   Command,
   Copy,
   Cpu,
+  CreditCard,
   GripVertical,
   History,
   Leaf,
@@ -19,11 +19,14 @@ import {
   ShieldCheck,
   Square,
   Upload,
+  User,
+  Wrench,
   X,
 } from "lucide-react";
 import { SEASONAL_THEMES, THEME_LIST } from "../data/themes";
 import {
   EMOTION_LABELS,
+  EYE_STYLE_LIST,
   LED_PALETTES,
   type AppearanceConfig,
   type EngineConfig,
@@ -42,18 +45,65 @@ import {
 import { copyToClipboard } from "../utils/clipboard";
 import { getActiveEngineBadge } from "../utils/customProvider";
 import { AudioVisualizer } from "./AudioVisualizer";
-import { CommandPalette, type CommandItem } from "./CommandPalette";
-import { DotMatrixFace } from "./DotMatrixFace";
+import type { CommandItem } from "./CommandPalette";
 import { IslandAuraCanvas } from "./IslandAuraCanvas";
+import { IslandFace } from "./IslandFace";
 import { SeasonalOrnament } from "./SeasonalOrnament";
-import { AppearanceTab } from "./tabs/AppearanceTab";
-import { EngineTab } from "./tabs/EngineTab";
-import { HistoryTab } from "./tabs/HistoryTab";
-import { InfoTab } from "./tabs/InfoTab";
-import { ModelsTab } from "./tabs/ModelsTab";
-import { StudioTab } from "./tabs/StudioTab";
-import { TtsComingSoonTab } from "./tabs/TtsComingSoonTab";
-import { WindowsTab } from "./tabs/WindowsTab";
+import { useAuth } from "../contexts/AuthContext";
+
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const AccountTab = lazy(() =>
+  import("./tabs/AccountTab").then((m) => ({ default: m.AccountTab })),
+);
+const AdminTab = lazy(() =>
+  import("./tabs/AdminTab").then((m) => ({ default: m.AdminTab })),
+);
+const AppearanceTab = lazy(() =>
+  import("./tabs/AppearanceTab").then((m) => ({ default: m.AppearanceTab })),
+);
+const PricingTab = lazy(() =>
+  import("./tabs/PricingTab").then((m) => ({ default: m.PricingTab })),
+);
+const EngineTab = lazy(() =>
+  import("./tabs/EngineTab").then((m) => ({ default: m.EngineTab })),
+);
+const HistoryTab = lazy(() =>
+  import("./tabs/HistoryTab").then((m) => ({ default: m.HistoryTab })),
+);
+const InfoTab = lazy(() =>
+  import("./tabs/InfoTab").then((m) => ({ default: m.InfoTab })),
+);
+const ModelsTab = lazy(() =>
+  import("./tabs/ModelsTab").then((m) => ({ default: m.ModelsTab })),
+);
+const StudioTab = lazy(() =>
+  import("./tabs/StudioTab").then((m) => ({ default: m.StudioTab })),
+);
+const ToolsTab = lazy(() =>
+  import("./tabs/ToolsTab").then((m) => ({ default: m.ToolsTab })),
+);
+const WindowsTab = lazy(() =>
+  import("./tabs/WindowsTab").then((m) => ({ default: m.WindowsTab })),
+);
+
+function TabChunkFallback({ isLightPill }: { isLightPill: boolean }) {
+  return (
+    <div
+      className={`flex min-h-[200px] items-center justify-center rounded-2xl border border-dashed ${
+        isLightPill
+          ? "border-zinc-900/12 text-zinc-500"
+          : "border-white/[0.08] text-zinc-400"
+      }`}
+    >
+      <div className="flex items-center gap-2 text-xs">
+        <span className="h-3.5 w-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+        <span>در حال بارگذاری بخش...</span>
+      </div>
+    </div>
+  );
+}
 
 interface DynamicIslandProps {
   expanded: boolean;
@@ -131,19 +181,56 @@ interface DynamicIslandProps {
   onToggleFocusPause: () => void;
   onResetFocus: () => void;
   onOpenOnboarding: () => void;
+  onSyncAccount?: () => Promise<void>;
   isDesktopOverlay?: boolean;
   onboardingOpen?: boolean;
 }
 
 const TABS: { id: IslandTab; label: string; icon: typeof Mic }[] = [
-  { id: "studio", label: "ضبط و متن", icon: Mic },
-  { id: "tts", label: "متن به صوت", icon: AudioLines },
+  { id: "studio", label: "استودیو صوت", icon: Mic },
+  { id: "tools", label: "پالایش متن", icon: Wrench },
+  { id: "history", label: "تاریخچه", icon: History },
+  { id: "appearance", label: "ظاهر و چشم", icon: Palette },
   { id: "engine", label: "موتور و API", icon: Settings2 },
   { id: "models", label: "مدل لوکال", icon: Cpu },
-  { id: "history", label: "تاریخچه", icon: History },
-  { id: "appearance", label: "چهره و تم", icon: Palette },
-  { id: "windows", label: "نسخه ویندوز", icon: MonitorDown },
+  { id: "windows", label: "ویندوز و رفتار", icon: MonitorDown },
+  { id: "account", label: "حساب کاربری", icon: User },
+  { id: "pricing", label: "طرح و ارتقا", icon: CreditCard },
+  { id: "admin", label: "مدیریت", icon: ShieldCheck },
   { id: "info", label: "اطلاعات", icon: ShieldCheck },
+];
+
+const NAV_GROUPS: {
+  id: string;
+  label: string;
+  items: { id: IslandTab; matchIds: IslandTab[]; label: string; icon: typeof Mic }[];
+}[] = [
+  {
+    id: "daily",
+    label: "نوشتار و صدا",
+    items: [
+      { id: "studio", matchIds: ["studio"], label: "استودیو صوت", icon: Mic },
+      { id: "tools", matchIds: ["tools"], label: "پالایش متن", icon: Wrench },
+      { id: "history", matchIds: ["history"], label: "تاریخچه", icon: History },
+    ],
+  },
+  {
+    id: "look",
+    label: "ظاهر",
+    items: [
+      { id: "appearance", matchIds: ["appearance"], label: "ظاهر و چشم", icon: Palette },
+    ],
+  },
+  {
+    id: "system",
+    label: "سیستم",
+    items: [
+      { id: "engine", matchIds: ["engine", "models"], label: "موتور و مدل", icon: Settings2 },
+      { id: "windows", matchIds: ["windows", "info"], label: "ویندوز و حریم", icon: MonitorDown },
+      { id: "account", matchIds: ["account", "admin"], label: "حساب کاربری", icon: User },
+      { id: "pricing", matchIds: ["pricing"], label: "طرح و ارتقا", icon: CreditCard },
+    ],
+  },
 ];
 
 export function DynamicIsland(props: DynamicIslandProps) {
@@ -174,6 +261,9 @@ export function DynamicIsland(props: DynamicIslandProps) {
     onboardingOpen = false,
   } = props;
 
+  const { serverQuota } = useAuth();
+  const isVerifiedAdmin = Boolean(serverQuota?.isAdmin);
+
   const [hovered, setHovered] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [dwellActive, setDwellActive] = useState(false);
@@ -193,7 +283,10 @@ export function DynamicIsland(props: DynamicIslandProps) {
   onHoverChangeRef.current = onHoverChange;
 
   const theme = SEASONAL_THEMES[appearance.themeId] || SEASONAL_THEMES.obsidian;
-  const accent = LED_PALETTES[appearance.ledColor]?.primary || theme.accentHex;
+  const isLightPill = Boolean(theme.isLight);
+  const accent = isLightPill
+    ? theme.inkHex || "#18181B"
+    : LED_PALETTES[appearance.ledColor]?.primary || theme.accentHex;
   const scaleFactor =
     appearance.scale === "compact" ? 0.92 : appearance.scale === "large" ? 1.12 : 1;
 
@@ -281,7 +374,38 @@ export function DynamicIsland(props: DynamicIslandProps) {
           props.onNotify("تایمر استراحت ۵ دقیقه‌ای شروع شد");
         },
       },
-      ...TABS.map((t) => ({
+      {
+        id: "cmd-cycle-eyes",
+        group: "ظاهر",
+        label: "تغییر سبک چشم (بعدی)",
+        keywords: "eye style چشم چهره",
+        onRun: () => {
+          const curIdx = EYE_STYLE_LIST.findIndex(
+            (e) =>
+              e.id ===
+              (appearance.eyeStyle === "pixel"
+                ? "pixel"
+                : appearance.eyeStyle === "clock"
+                  ? "clock"
+                  : "dots"),
+          );
+          const next = EYE_STYLE_LIST[(curIdx + 1) % EYE_STYLE_LIST.length];
+          props.onAppearanceChange({ eyeStyle: next.id });
+          props.onNotify(`سبک چشم «${next.label}» فعال شد`);
+        },
+      },
+      {
+        id: "cmd-toggle-clock",
+        group: "ظاهر",
+        label: appearance.eyeStyle === "clock" ? "بازگشت به چهره زنده" : "حالت ساعت دیجیتال",
+        keywords: "clock time ساعت زمان",
+        onRun: () => {
+          const next = appearance.eyeStyle === "clock" ? "dots" : "clock";
+          props.onAppearanceChange({ eyeStyle: next });
+          props.onNotify(next === "clock" ? "نمایش ساعت فعال شد" : "چهره زنده فعال شد");
+        },
+      },
+      ...TABS.filter((t) => t.id !== "admin" || isVerifiedAdmin).map((t) => ({
         id: `tab-${t.id}`,
         group: "بخش",
         label: `رفتن به «${t.label}»`,
@@ -310,7 +434,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
       })),
     ];
     return base;
-  }, [appearance.autoHideTop, appearance.ecoMode, isRecording, onSetExpanded, onTabChange, onToggleRecord, props]);
+  }, [appearance.autoHideTop, appearance.ecoMode, appearance.eyeStyle, isRecording, isVerifiedAdmin, onSetExpanded, onTabChange, onToggleRecord, props]);
 
   // Autonomous cute peek-down when tucked at the top edge and idle
   useEffect(() => {
@@ -839,7 +963,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
           : "#a78bfa";
 
   const widthClass = expanded
-    ? "w-full max-w-[820px] rounded-[28px]"
+    ? "w-full max-w-[920px] rounded-[28px]"
     : isRecording
       ? "w-full max-w-[440px] rounded-[34px]"
       : isProcessing
@@ -883,7 +1007,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
         appearance.position === "bottom-center" ? "bottom-0" : "top-0"
       } ${positionClass}`}
     >
-      {/* Sleek compact edge dwell sensor zone — active ONLY while tucked */}
+      {/* Completely invisible edge hover sensor zone — zero resting line/bar when tucked */}
       {isRetractable && isTucked && (
         <div
           ref={sensorRef}
@@ -905,29 +1029,14 @@ export function DynamicIsland(props: DynamicIslandProps) {
                 }
               : undefined
           }
-          className={`pointer-events-auto fixed z-50 flex justify-center cursor-pointer transition-opacity duration-200 ${
+          className={`pointer-events-auto fixed z-50 bg-transparent border-0 shadow-none cursor-pointer ${
             isDesktopOverlay
-              ? "inset-0 items-center"
+              ? "inset-0"
               : appearance.position === "bottom-center"
-                ? "left-1/2 -translate-x-1/2 bottom-0 items-end h-7 w-48 pb-1"
-                : "top-0 items-start h-7 w-48 pt-1"
+                ? "left-1/2 -translate-x-1/2 bottom-0 h-5 w-52"
+                : "top-0 h-5 w-52"
           }`}
-        >
-          <div className="relative flex h-3 w-36 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-[#06070A]/95 shadow-[0_4px_16px_rgba(0,0,0,0.6)]">
-            <div
-              className="h-1.5 rounded-full transition-all ease-out"
-              style={{
-                backgroundColor: accent,
-                width: dwellActive ? "92%" : "48%",
-                opacity: dwellActive ? 1 : 0.92,
-                boxShadow: `0 0 10px ${accent}`,
-                transitionDuration: dwellActive
-                  ? `${Math.max(120, appearance.hoverOpenDelayMs)}ms`
-                  : "180ms",
-              }}
-            />
-          </div>
-        </div>
+        />
       )}
 
       {!(isDesktopOverlay && isTucked) && (
@@ -935,7 +1044,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
         style={{
           ...topJustifyStyle,
           ...(isTopBar && expanded
-            ? { width: "min(866px, calc(100vw - 24px))" }
+            ? { width: "min(936px, calc(100vw - 24px))" }
             : isTopBar
               ? { width: "fit-content" }
               : {}),
@@ -953,9 +1062,14 @@ export function DynamicIsland(props: DynamicIslandProps) {
           onPointerEnter={isTucked ? undefined : handleMouseEnter}
           onPointerLeave={isTucked ? undefined : handleMouseLeave}
           style={{
-            backgroundColor: hexAlpha(theme.islandBg, appearance.islandOpacity),
+            backgroundColor: theme.animatedClass
+              ? undefined
+              : hexAlpha(theme.islandBg, appearance.islandOpacity),
             borderColor: theme.islandBorder,
-            boxShadow: `${shadowStyle}, inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -1px 0 rgba(0,0,0,0.42)`,
+            color: isLightPill ? theme.inkHex || "#18181B" : undefined,
+            boxShadow: isLightPill
+              ? `${shadowStyle}, inset 0 1px 0 rgba(255,255,255,0.72), inset 0 -1px 0 rgba(0,0,0,0.08)`
+              : `${shadowStyle}, inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -1px 0 rgba(0,0,0,0.42)`,
             transform: `${!expanded ? `scale(${scaleFactor}) ` : ""}${tuckTranslate}`,
             opacity: isTucked ? 0 : 1,
             transformOrigin:
@@ -967,8 +1081,16 @@ export function DynamicIsland(props: DynamicIslandProps) {
             ["--island-accent" as string]: accent,
             ["--island-accent-2" as string]: theme.accentSecondary,
           }}
-          className={`relative island-shell border text-zinc-100 ${widthClass} ${
+          className={`relative island-shell border ${
+            isLightPill ? "text-zinc-900" : "text-zinc-100"
+          } ${theme.animatedClass || ""} ${widthClass} ${
             isTucked ? "pointer-events-none" : "pointer-events-auto"
+          } ${
+            isRetractable && !isTucked && !expanded && !isRecording && !isProcessing
+              ? appearance.position === "bottom-center"
+                ? "animate-island-reveal-bottom"
+                : "animate-island-reveal-top"
+              : ""
           } ${
             appearance.capsuleMaterial === "matte"
               ? "island-material-matte"
@@ -1047,11 +1169,15 @@ export function DynamicIsland(props: DynamicIslandProps) {
         )}
 
         {/* Quick Command Palette overlay (Ctrl+K) */}
-        <CommandPalette
-          open={props.paletteOpen}
-          onClose={() => props.onSetPaletteOpen(false)}
-          items={commandItems}
-        />
+        {props.paletteOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={props.paletteOpen}
+              onClose={() => props.onSetPaletteOpen(false)}
+              items={commandItems}
+            />
+          </Suspense>
+        )}
 
         {/* Rich seasonal miniature ornaments anchored to the capsule top edge */}
         <SeasonalOrnament ornament={theme.ornament} />
@@ -1088,12 +1214,18 @@ export function DynamicIsland(props: DynamicIslandProps) {
                   onBoopFace();
                 }
               }}
+              onDoubleClick={() => {
+                const next = appearance.eyeStyle === "clock" ? "dots" : "clock";
+                props.onAppearanceChange({ eyeStyle: next });
+                props.onNotify(next === "clock" ? "حالت ساعت فعال شد" : "چهره زنده فعال شد");
+              }}
               className="flex items-center justify-center rounded-xl focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40 cursor-pointer shrink-0"
-              aria-label="چهره رباتی آوا فلو"
+              aria-label="چهره زنده آوا فلو"
+              title="کلیک: باز کردن/واکنش · دوبارکلیک: جابه‌جایی سریع با ساعت"
             >
-              <DotMatrixFace
+              <IslandFace
                 emotion={peeking && !hovered ? peekEmotion : emotion}
-                eyeStyle="dual"
+                eyeStyle={appearance.eyeStyle}
                 dotShape={appearance.dotShape}
                 ledColor={appearance.ledColor}
                 density={appearance.density}
@@ -1105,6 +1237,8 @@ export function DynamicIsland(props: DynamicIslandProps) {
                 followCursor={appearance.followCursor}
                 ecoMode={appearance.ecoMode}
                 paused={isTucked}
+                inkColor={isLightPill ? theme.inkHex || "#18181B" : undefined}
+                isLightSurface={isLightPill}
                 width={expanded ? 108 : isCompactIdle ? (props.focusRemainingSec > 0 ? 118 : 156) : 104}
                 height={expanded ? 36 : isCompactIdle ? 44 : 36}
               />
@@ -1113,7 +1247,14 @@ export function DynamicIsland(props: DynamicIslandProps) {
             {isCompactIdle && props.focusTotalSec > 0 && props.focusRemainingSec > 0 && (
               <div className="flex items-center gap-1.5 pl-1 shrink-0" title="تایمر تمرکز فعال">
                 <svg className="h-4 w-4 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
-                  <circle cx="10" cy="10" r="8" stroke="rgba(255,255,255,0.14)" strokeWidth="2.2" fill="none" />
+                  <circle
+                    cx="10"
+                    cy="10"
+                    r="8"
+                    stroke={isLightPill ? "rgba(24,24,27,0.18)" : "rgba(255,255,255,0.14)"}
+                    strokeWidth="2.2"
+                    fill="none"
+                  />
                   <circle
                     cx="10"
                     cy="10"
@@ -1125,7 +1266,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     strokeLinecap="round"
                   />
                 </svg>
-                <span className="text-[11px] font-mono tabular-nums text-zinc-200">
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    isLightPill ? "text-zinc-900" : "text-zinc-200"
+                  }`}
+                >
                   {formatTimer(props.focusRemainingSec)}
                 </span>
               </div>
@@ -1157,28 +1302,44 @@ export function DynamicIsland(props: DynamicIslandProps) {
                   width={78}
                   height={24}
                 />
-                <span className="text-xs text-zinc-200 truncate">{processingLabel}</span>
+                <span className={`text-xs truncate ${isLightPill ? "text-zinc-900" : "text-zinc-200"}`}>
+                  {processingLabel}
+                </span>
               </div>
             )}
 
             {expanded && (
               <div className="min-w-0 hidden sm:block">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-zinc-100 whitespace-nowrap leading-tight">
+                  <span
+                    className={`text-sm font-semibold whitespace-nowrap leading-tight ${
+                      isLightPill ? "text-zinc-900" : "text-zinc-100"
+                    }`}
+                  >
                     آوا فلو
                   </span>
                   {clockText && (
-                    <span className="text-[11px] font-mono tabular-nums text-zinc-500 whitespace-nowrap">
+                    <span
+                      className={`text-[11px] font-mono tabular-nums whitespace-nowrap ${
+                        isLightPill ? "text-zinc-600" : "text-zinc-500"
+                      }`}
+                    >
                       {clockText}
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 whitespace-nowrap">
+                <div
+                  className={`flex items-center gap-1.5 text-[11px] whitespace-nowrap ${
+                    isLightPill ? "text-zinc-600" : "text-zinc-400"
+                  }`}
+                >
                   <span
                     className="h-1.5 w-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: badgeDotColor }}
                   />
-                  <span className="text-zinc-200 font-medium">{engineBadge.shortLabel}</span>
+                  <span className={`font-medium ${isLightPill ? "text-zinc-900" : "text-zinc-200"}`}>
+                    {engineBadge.shortLabel}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span className="truncate max-w-[190px]" dir="auto">
                     {isRecording
@@ -1200,7 +1361,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     type="button"
                     onClick={onCancelRecord}
                     aria-label="لغو ضبط"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14] hover:text-white transition-colors cursor-pointer"
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      isLightPill
+                        ? "bg-zinc-900/[0.08] text-zinc-700 hover:bg-zinc-900/[0.16] hover:text-zinc-950"
+                        : "bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14] hover:text-white"
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1217,17 +1382,47 @@ export function DynamicIsland(props: DynamicIslandProps) {
               )}
 
               {isHoverPeek && (
-                <div className="flex items-center gap-1.5 animate-panel-in">
-                  <span
-                    className="hidden sm:inline-flex items-center gap-1 px-1.5 text-[10px] text-zinc-300 whitespace-nowrap shrink-0"
-                    title={`موتور فعال: ${engineBadge.shortLabel} (${engineBadge.detailLabel})`}
+                <div
+                  className={`flex items-center gap-0.5 rounded-full border p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] animate-panel-in ${
+                    isLightPill
+                      ? "border-zinc-900/12 bg-zinc-900/[0.05] backdrop-blur-md"
+                      : "border-white/[0.12] bg-white/[0.06] backdrop-blur-md"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={onToggleRecord}
+                    aria-label="شروع ضبط صدا"
+                    title={`شروع ضبط · موتور: ${engineBadge.shortLabel} (Ctrl+Space)`}
+                    className="capsule-btn inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-bold text-white shadow-[0_6px_16px_-6px_rgba(244,63,94,0.7)] hover:brightness-110 cursor-pointer whitespace-nowrap"
+                    style={{
+                      background: `linear-gradient(135deg, #f43f5e, #e11d48)`,
+                    }}
                   >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: badgeDotColor }}
-                    />
-                    <span>{engineBadge.shortLabel}</span>
-                  </span>
+                    <span className="h-1.5 w-1.5 rounded-full bg-white/90" />
+                    <Mic className="h-3.5 w-3.5" />
+                    <span>ضبط</span>
+                  </button>
+
+                  <span
+                    aria-hidden="true"
+                    className={`mx-0.5 h-4 w-px ${isLightPill ? "bg-zinc-900/12" : "bg-white/12"}`}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => quickFileRef.current?.click()}
+                    aria-label="بارگذاری فایل صوتی"
+                    title="تبدیل فایل صوتی"
+                    className={`capsule-btn inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer ${
+                      isLightPill
+                        ? "text-zinc-700 hover:bg-zinc-900/[0.1] hover:text-zinc-950"
+                        : "text-zinc-200 hover:bg-white/[0.12] hover:text-white"
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                  </button>
+
                   {isTopBar && (
                     <button
                       type="button"
@@ -1237,38 +1432,32 @@ export function DynamicIsland(props: DynamicIslandProps) {
                       onPointerCancel={handleDragPointerUp}
                       title="بکشید تا در نوار بالا جابه‌جا شود"
                       aria-label="جابه‌جایی در نوار بالا"
-                      className="inline-flex h-8 w-7 items-center justify-center rounded-full bg-white/[0.06] text-zinc-400 hover:bg-white/[0.12] hover:text-zinc-100 cursor-grab active:cursor-grabbing touch-none"
+                      className={`capsule-btn inline-flex h-8 w-8 items-center justify-center rounded-full cursor-grab active:cursor-grabbing touch-none ${
+                        isLightPill
+                          ? "text-zinc-600 hover:bg-zinc-900/[0.1] hover:text-zinc-950"
+                          : "text-zinc-300 hover:bg-white/[0.12] hover:text-white"
+                      }`}
                     >
                       <GripVertical className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={onToggleRecord}
-                    aria-label="شروع ضبط صدا"
-                    title="شروع ضبط (Ctrl+Space)"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Mic className="h-3.5 w-3.5" />
-                    <span>ضبط</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => quickFileRef.current?.click()}
-                    aria-label="بارگذاری فایل صوتی"
-                    title="بارگذاری فایل صوتی"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-zinc-200 hover:bg-white/[0.15] transition-colors cursor-pointer"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                  </button>
+
                   <button
                     type="button"
                     onClick={() => onSetExpanded(true)}
-                    aria-label="باز کردن تنظیمات کامل"
-                    title="باز کردن پنل کامل"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-zinc-200 hover:bg-white/[0.15] transition-colors cursor-pointer"
+                    aria-label="باز کردن پنل تنظیمات"
+                    title={`باز کردن استودیو · ${engineBadge.shortLabel}`}
+                    className={`capsule-btn inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                      isLightPill
+                        ? "bg-zinc-900 text-white hover:bg-zinc-800"
+                        : "bg-white/[0.12] text-zinc-100 hover:bg-white/[0.2]"
+                    }`}
                   >
-                    <ChevronDown className="h-4 w-4" />
+                    <span
+                      className="h-1.5 w-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: badgeDotColor }}
+                    />
+                    <ChevronDown className="h-3.5 w-3.5" />
                   </button>
                 </div>
               )}
@@ -1282,7 +1471,9 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 ${
                       isRecording
                         ? "bg-rose-500 text-white hover:bg-rose-400"
-                        : "bg-white/[0.09] text-zinc-100 hover:bg-white/[0.16]"
+                        : isLightPill
+                          ? "bg-zinc-900/[0.09] text-zinc-900 hover:bg-zinc-900/[0.16]"
+                          : "bg-white/[0.09] text-zinc-100 hover:bg-white/[0.16]"
                     }`}
                   >
                     {isRecording ? <Square className="h-3 w-3 fill-current" /> : <Mic className="h-3.5 w-3.5" />}
@@ -1294,7 +1485,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     onClick={() => props.onSetPaletteOpen(true)}
                     aria-label="جستجوی سریع (Ctrl+K)"
                     title="جستجوی سریع فرمان‌ها (Ctrl+K)"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14] hover:text-white transition-colors cursor-pointer"
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      isLightPill
+                        ? "bg-zinc-900/[0.08] text-zinc-700 hover:bg-zinc-900/[0.16] hover:text-zinc-950"
+                        : "bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14] hover:text-white"
+                    }`}
                   >
                     <Command className="h-3.5 w-3.5" />
                   </button>
@@ -1310,8 +1505,12 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     title="حالت کم‌مصرف (Eco Mode)"
                     className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
                       appearance.ecoMode
-                        ? "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
-                        : "bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]"
+                        ? isLightPill
+                          ? "bg-emerald-600 text-white"
+                          : "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
+                        : isLightPill
+                          ? "bg-zinc-900/[0.08] text-zinc-700 hover:bg-zinc-900/[0.16]"
+                          : "bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]"
                     }`}
                   >
                     <Leaf className="h-3.5 w-3.5" />
@@ -1324,8 +1523,12 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     title={pinned ? "سنجاق‌شده" : "سنجاق کردن"}
                     className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
                       pinned
-                        ? "bg-zinc-100 text-zinc-950"
-                        : "bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]"
+                        ? isLightPill
+                          ? "bg-zinc-900 text-white"
+                          : "bg-zinc-100 text-zinc-950"
+                        : isLightPill
+                          ? "bg-zinc-900/[0.08] text-zinc-700 hover:bg-zinc-900/[0.16]"
+                          : "bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14]"
                     }`}
                   >
                     <Pin className="h-3.5 w-3.5" />
@@ -1340,7 +1543,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                       onPointerCancel={handleDragPointerUp}
                       title="بکشید تا در نوار بالا جابه‌جا شود"
                       aria-label="جابه‌جایی در نوار بالا"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] text-zinc-400 hover:bg-white/[0.14] hover:text-zinc-100 cursor-grab active:cursor-grabbing touch-none"
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-full cursor-grab active:cursor-grabbing touch-none ${
+                        isLightPill
+                          ? "bg-zinc-900/[0.08] text-zinc-600 hover:bg-zinc-900/[0.16] hover:text-zinc-950"
+                          : "bg-white/[0.07] text-zinc-400 hover:bg-white/[0.14] hover:text-zinc-100"
+                      }`}
                     >
                       <GripVertical className="h-3.5 w-3.5" />
                     </button>
@@ -1351,7 +1558,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     onClick={() => onSetExpanded(false)}
                     aria-label="جمع کردن آیسلند"
                     title="بستن (Esc)"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14] hover:text-white transition-colors cursor-pointer"
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      isLightPill
+                        ? "bg-zinc-900/[0.08] text-zinc-700 hover:bg-zinc-900/[0.16] hover:text-zinc-950"
+                        : "bg-white/[0.07] text-zinc-300 hover:bg-white/[0.14] hover:text-white"
+                    }`}
                   >
                     <ChevronUp className="h-4 w-4" />
                   </button>
@@ -1374,9 +1585,13 @@ export function DynamicIsland(props: DynamicIslandProps) {
                   <button
                     type="button"
                     onClick={handleQuickCopy}
-                    className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-white cursor-pointer whitespace-nowrap"
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                      isLightPill
+                        ? "bg-zinc-900 text-white hover:bg-zinc-800"
+                        : "bg-zinc-100 text-zinc-950 hover:bg-white"
+                    }`}
                   >
-                    {quickCopied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {quickCopied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
                     <span>{quickCopied ? "کپی شد" : "کپی"}</span>
                   </button>
                   <button
@@ -1386,7 +1601,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                       onTabChange("studio");
                       onSetExpanded(true);
                     }}
-                    className="rounded-full bg-white/[0.08] px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/[0.15] cursor-pointer whitespace-nowrap"
+                    className={`rounded-full px-2.5 py-1 text-[11px] cursor-pointer whitespace-nowrap ${
+                      isLightPill
+                        ? "bg-zinc-900/[0.08] text-zinc-800 hover:bg-zinc-900/[0.16]"
+                        : "bg-white/[0.08] text-zinc-200 hover:bg-white/[0.15]"
+                    }`}
                   >
                     باز کردن
                   </button>
@@ -1394,7 +1613,11 @@ export function DynamicIsland(props: DynamicIslandProps) {
                     type="button"
                     onClick={onDismissQuickResult}
                     aria-label="بستن"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full cursor-pointer ${
+                      isLightPill
+                        ? "text-zinc-600 hover:bg-zinc-900/[0.1] hover:text-zinc-950"
+                        : "text-zinc-400 hover:bg-white/[0.1] hover:text-white"
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1407,187 +1630,470 @@ export function DynamicIsland(props: DynamicIslandProps) {
         {/* ===== QUICK RESULT STRIP ===== */}
         {showQuickResult && !expanded && !isRecording && !isProcessing && (
           <div className="px-4 pb-3 pt-1 animate-panel-in">
-            <p className="text-xs leading-relaxed text-zinc-200 line-clamp-2" dir="auto">
+            <p
+              className={`text-xs leading-relaxed line-clamp-2 ${
+                isLightPill ? "text-zinc-900" : "text-zinc-200"
+              }`}
+              dir="auto"
+            >
               {currentText || "متنی شناسایی نشد."}
             </p>
           </div>
         )}
 
-        {/* ===== EXPANDED FULL HUB ===== */}
+        {/* ===== EXPANDED FULL HUB (grouped rail + crisp separation) ===== */}
         {expanded && (
           <div className="animate-panel-in">
+            {/* Mobile compact horizontal grouped tabs */}
             <nav
               aria-label="بخش‌های آوا فلو"
-              className="flex items-center justify-between gap-2 overflow-x-auto px-4 py-2.5 border-b border-white/[0.07] island-scroll"
+              className={`flex sm:hidden items-center gap-1 overflow-x-auto px-3.5 py-2 border-b island-scroll ${
+                isLightPill ? "border-zinc-900/[0.1]" : "border-white/[0.08]"
+              }`}
             >
-              <div className="flex items-center gap-1 shrink-0">
-              {TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
+              {NAV_GROUPS.flatMap((g) => g.items).map((item) => {
+                const Icon = item.icon;
+                const active = item.matchIds.includes(activeTab);
                 return (
                   <button
-                    key={tab.id}
+                    key={item.id}
                     type="button"
-                    onClick={() => onTabChange(tab.id)}
-                    className={`capsule-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    onClick={() => onTabChange(item.id)}
+                    className={`capsule-btn inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                       active
-                        ? "bg-zinc-100 text-zinc-950"
-                        : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+                        ? isLightPill
+                          ? "bg-zinc-900 text-white"
+                          : "bg-zinc-100 text-zinc-950"
+                        : isLightPill
+                          ? "text-zinc-700 hover:bg-zinc-900/[0.08]"
+                          : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
-                    <span>{tab.label}</span>
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
-              </div>
-
-              {/* Instant 1-click active STT mode switcher right in expanded nav */}
-              <div className="hidden lg:inline-flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-0.5 border border-white/[0.07] shrink-0">
-                {(
-                  [
-                    { id: "cloud-default", label: "ابری", dot: "#a78bfa" },
-                    { id: "whisper-api", label: "API", dot: "#38bdf8" },
-                    { id: "local-server", label: "لوکال", dot: "#34d399" },
-                  ] as const
-                ).map((m) => {
-                  const active = props.engineConfig.activeEngine === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        props.onEngineConfigChange({ activeEngine: m.id });
-                        props.onNotify(`موتور تبدیل روی «${m.label === "API" ? "API شخصی" : m.label === "لوکال" ? "مدل لوکال" : "سرویس ابری"}» تنظیم شد`);
-                      }}
-                      className={`capsule-btn inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                        active
-                          ? "bg-white/[0.14] text-white"
-                          : "text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: m.dot, opacity: active ? 1 : 0.4 }}
-                      />
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
             </nav>
 
-            <div className="min-h-[380px] max-h-[68vh] overflow-y-auto px-5 py-4 island-scroll transition-all duration-200">
-              {activeTab === "studio" && (
-                <StudioTab
-                  currentText={currentText}
-                  onTextChange={props.onTextChange}
-                  canUndo={props.canUndo}
-                  canRedo={props.canRedo}
-                  onUndo={props.onUndo}
-                  onRedo={props.onRedo}
-                  interimText={props.interimText}
-                  isRecording={isRecording}
-                  isProcessing={isProcessing}
-                  processingLabel={processingLabel}
-                  recordingSeconds={recordingSeconds}
-                  lastDurationSec={props.lastDurationSec}
-                  lastLatencyMs={props.lastLatencyMs}
-                  errorMessage={props.errorMessage}
-                  appearance={appearance}
-                  onAppearanceChange={props.onAppearanceChange}
-                  engineConfig={props.engineConfig}
-                  onEngineConfigChange={props.onEngineConfigChange}
-                  onToggleRecord={onToggleRecord}
-                  onUploadFile={onUploadFile}
-                  onTransform={props.onTransform}
-                  isTransforming={props.isTransforming}
-                  onReadAloud={props.onReadAloud}
-                  onStopSpeaking={props.onStopSpeaking}
-                  isSpeaking={props.isSpeaking}
-                  onNotify={props.onNotify}
-                  focusRemainingSec={props.focusRemainingSec}
-                  focusRunning={props.focusRunning}
-                  focusTotalSec={props.focusTotalSec}
-                  onStartFocus={props.onStartFocus}
-                  onToggleFocusPause={props.onToggleFocusPause}
-                  onResetFocus={props.onResetFocus}
-                />
-              )}
+            <div className="flex flex-col sm:flex-row min-h-[420px] max-h-[70vh]">
+              {/* Desktop grouped sidebar rail */}
+              <aside
+                aria-label="ناوبری بخش‌های آوا فلو"
+                className={`hidden sm:flex w-[184px] shrink-0 flex-col justify-between gap-4 p-3 border-l overflow-y-auto island-scroll ${
+                  isLightPill
+                    ? "border-zinc-900/[0.1] bg-zinc-900/[0.03]"
+                    : "border-white/[0.08] bg-white/[0.015]"
+                }`}
+              >
+                <div className="space-y-4">
+                  {NAV_GROUPS.map((group) => (
+                    <div key={group.id} className="space-y-1">
+                      <div
+                        className={`px-2.5 text-[10px] font-semibold tracking-wider ${
+                          isLightPill ? "text-zinc-500" : "text-zinc-500"
+                        }`}
+                      >
+                        {group.label}
+                      </div>
+                      <div className="space-y-0.5">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = item.matchIds.includes(activeTab);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => onTabChange(item.id)}
+                              className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                                active
+                                  ? isLightPill
+                                    ? "bg-zinc-900 text-white"
+                                    : "bg-zinc-100 text-zinc-950"
+                                  : isLightPill
+                                    ? "text-zinc-700 hover:bg-zinc-900/[0.08] hover:text-zinc-950"
+                                    : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                  {isVerifiedAdmin && (
+                    <div className="space-y-0.5 pt-2 border-t border-white/[0.06]">
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("admin")}
+                        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                          activeTab === "admin"
+                            ? isLightPill
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-950"
+                            : isLightPill
+                              ? "text-amber-700 hover:bg-amber-500/10"
+                              : "text-amber-300/90 hover:bg-amber-500/10"
+                        }`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">مدیریت</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
 
-              {activeTab === "engine" && (
-                  <EngineTab
-                    config={props.engineConfig}
-                    onChange={props.onEngineConfigChange}
-                    cloudAvailable={props.cloudAvailable}
-                    freeChecks={props.freeChecks}
-                    isCheckingFree={props.isCheckingFree}
-                    onCheckFreeEndpoints={props.onCheckFreeEndpoints}
-                    usageStats={props.usageStats}
-                    onResetUsage={props.onResetUsage}
-                  />
+                {/* Quick 1-click active STT engine selector anchored quietly at bottom */}
+                <div
+                  className={`pt-3 border-t space-y-1.5 ${
+                    isLightPill ? "border-zinc-900/[0.1]" : "border-white/[0.08]"
+                  }`}
+                >
+                  <div className="px-1 text-[10px] font-medium text-zinc-500">موتور فعال</div>
+                  <div
+                    className={`grid grid-cols-3 gap-0.5 rounded-xl p-0.5 ${
+                      isLightPill ? "bg-zinc-900/[0.07]" : "bg-white/[0.04]"
+                    }`}
+                  >
+                    {(
+                      [
+                        { id: "cloud-default", label: "ابری", dot: "#a78bfa" },
+                        { id: "whisper-api", label: "API", dot: "#38bdf8" },
+                        { id: "local-server", label: "لوکال", dot: "#34d399" },
+                      ] as const
+                    ).map((m) => {
+                      const active = props.engineConfig.activeEngine === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            props.onEngineConfigChange({ activeEngine: m.id });
+                            props.onNotify(
+                              `موتور تبدیل روی «${m.label === "API" ? "API شخصی" : m.label === "لوکال" ? "مدل لوکال" : "سرویس ابری"}» تنظیم شد`,
+                            );
+                          }}
+                          className={`inline-flex items-center justify-center gap-1 rounded-lg py-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                            active
+                              ? isLightPill
+                                ? "bg-zinc-900 text-white"
+                                : "bg-white/[0.16] text-white"
+                              : isLightPill
+                                ? "text-zinc-600 hover:text-zinc-900"
+                                : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: m.dot, opacity: active ? 1 : 0.45 }}
+                          />
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </aside>
+
+              {/* Main content viewport — wrapped in a dark readable plate for light themes on dark-designed inner tabs */}
+              <div className="flex-1 min-w-0 overflow-y-auto px-5 py-4 island-scroll transition-all duration-200">
+                {/* Internal segmented switch for Engine/Local Models */}
+                {(activeTab === "engine" || activeTab === "models") && (
+                  <div
+                    className={`mb-4 flex items-center justify-between gap-2 pb-3 border-b ${
+                      isLightPill ? "border-zinc-900/[0.1]" : "border-white/[0.08]"
+                    }`}
+                  >
+                    <span
+                      className={`text-xs font-semibold ${
+                        isLightPill ? "text-zinc-900" : "text-zinc-100"
+                      }`}
+                    >
+                      موتور تبدیل صوت و مدل‌های آفلاین
+                    </span>
+                    <div
+                      className={`inline-flex items-center gap-1 rounded-xl p-1 ${
+                        isLightPill ? "bg-zinc-900/[0.08]" : "bg-white/[0.05]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("engine")}
+                        className={`rounded-lg px-3 py-1 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                          activeTab === "engine"
+                            ? isLightPill
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-950"
+                            : isLightPill
+                              ? "text-zinc-600 hover:text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                        }`}
+                      >
+                        ابری و API شخصی
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("models")}
+                        className={`rounded-lg px-3 py-1 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                          activeTab === "models"
+                            ? isLightPill
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-950"
+                            : isLightPill
+                              ? "text-zinc-600 hover:text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                        }`}
+                      >
+                        مدل لوکال Whisper
+                      </button>
+                    </div>
+                  </div>
                 )}
 
-                {activeTab === "models" && (
-                  <ModelsTab
-                    hardware={props.hardware}
-                    onRescanHardware={props.onRescanHardware}
-                    probes={props.probes}
-                    isProbing={props.isProbing}
-                    onProbeServers={props.onProbeServers}
-                    registeredModels={props.registeredModels}
-                    onAddRegisteredModel={props.onAddRegisteredModel}
-                    onRemoveRegisteredModel={props.onRemoveRegisteredModel}
-                    onActivateLocalServer={props.onActivateLocalServer}
-                  />
+                {/* Internal segmented switch for Windows/Privacy Info */}
+                {(activeTab === "windows" || activeTab === "info") && (
+                  <div
+                    className={`mb-4 flex items-center justify-between gap-2 pb-3 border-b ${
+                      isLightPill ? "border-zinc-900/[0.1]" : "border-white/[0.08]"
+                    }`}
+                  >
+                    <span
+                      className={`text-xs font-semibold ${
+                        isLightPill ? "text-zinc-900" : "text-zinc-100"
+                      }`}
+                    >
+                      یکپارچگی ویندوز و حریم خصوصی
+                    </span>
+                    <div
+                      className={`inline-flex items-center gap-1 rounded-xl p-1 ${
+                        isLightPill ? "bg-zinc-900/[0.08]" : "bg-white/[0.05]"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("windows")}
+                        className={`rounded-lg px-3 py-1 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                          activeTab === "windows"
+                            ? isLightPill
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-950"
+                            : isLightPill
+                              ? "text-zinc-600 hover:text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                        }`}
+                      >
+                        تنظیمات ویندوز
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("info")}
+                        className={`rounded-lg px-3 py-1 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                          activeTab === "info"
+                            ? isLightPill
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-950"
+                            : isLightPill
+                              ? "text-zinc-600 hover:text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                        }`}
+                      >
+                        اطلاعات و حریم خصوصی
+                      </button>
+                    </div>
+                  </div>
                 )}
 
-                {activeTab === "history" && (
-                  <HistoryTab
-                    entries={props.history}
-                    onLoadEntry={props.onLoadHistoryEntry}
-                    onTogglePin={props.onTogglePinHistory}
-                    onDeleteEntry={props.onDeleteHistory}
-                    onClearAll={props.onClearHistory}
-                    onImportEntries={props.onImportHistory}
-                    onNotify={props.onNotify}
-                  />
-                )}
+                <Suspense fallback={<TabChunkFallback isLightPill={isLightPill} />}>
+                  {activeTab === "appearance" && (
+                    <AppearanceTab
+                      config={appearance}
+                      onChange={props.onAppearanceChange}
+                      previewEmotion={props.previewEmotion}
+                      onPreviewEmotion={props.onPreviewEmotion}
+                      onTestSoundPack={props.onTestSoundPack}
+                      onNotify={props.onNotify}
+                      isLightSurface={isLightPill}
+                    />
+                  )}
 
-                {activeTab === "appearance" && (
-                  <AppearanceTab
-                    config={appearance}
-                    onChange={props.onAppearanceChange}
-                    previewEmotion={props.previewEmotion}
-                    onPreviewEmotion={props.onPreviewEmotion}
-                    onTestSoundPack={props.onTestSoundPack}
-                    onNotify={props.onNotify}
-                  />
-                )}
+                  {activeTab === "tools" && (
+                    <ToolsTab
+                      currentText={currentText}
+                      onApplyText={(text) => {
+                        props.onTextChange(text);
+                        onTabChange("studio");
+                      }}
+                      onNotify={props.onNotify}
+                      isLightSurface={isLightPill}
+                    />
+                  )}
 
-                {activeTab === "tts" && <TtsComingSoonTab />}
+                  {activeTab === "account" && (
+                    <AccountTab
+                      appearance={appearance}
+                      onSyncNow={props.onSyncAccount ?? (async () => {})}
+                      onOpenPricing={() => onTabChange("pricing")}
+                      onOpenAdmin={() => onTabChange("admin")}
+                      onNotify={props.onNotify}
+                      isLightSurface={isLightPill}
+                    />
+                  )}
 
-                {activeTab === "windows" && (
-                  <WindowsTab
-                    appearance={appearance}
-                    engine={props.engineConfig}
-                    onAppearanceChange={props.onAppearanceChange}
-                    onOpenOnboarding={props.onOpenOnboarding}
-                    onOpenInfo={() => onTabChange("info")}
-                    onNotify={props.onNotify}
-                  />
-                )}
+                  {activeTab === "pricing" && (
+                    <PricingTab
+                      onOpenAccount={() => onTabChange("account")}
+                      onNotify={props.onNotify}
+                      isLightSurface={isLightPill}
+                    />
+                  )}
 
-                {activeTab === "info" && (
-                  <InfoTab
-                    appearance={appearance}
-                    engineConfig={props.engineConfig}
-                    hardware={props.hardware}
-                    lastError={props.errorMessage}
-                    onOpenOnboarding={props.onOpenOnboarding}
-                    onNotify={props.onNotify}
-                  />
-                )}
+                  {activeTab === "admin" && isVerifiedAdmin && (
+                    <AdminTab
+                      onNotify={props.onNotify}
+                      isLightSurface={isLightPill}
+                    />
+                  )}
+
+                  {activeTab === "admin" && !isVerifiedAdmin && (
+                    <div
+                      className={`rounded-2xl border p-6 text-center space-y-3 ${
+                        isLightPill
+                          ? "border-zinc-900/12 bg-zinc-900/[0.03] text-zinc-700"
+                          : "border-white/10 bg-white/[0.03] text-zinc-300"
+                      }`}
+                    >
+                      <ShieldCheck className="h-6 w-6 mx-auto opacity-70" />
+                      <div className="text-sm font-medium">دسترسی مدیریت فقط برای مدیر تأییدشده فعال است</div>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("account")}
+                        className={`inline-flex items-center justify-center rounded-xl px-4 py-1.5 text-xs font-medium cursor-pointer ${
+                          isLightPill
+                            ? "bg-zinc-900 text-white"
+                            : "bg-zinc-100 text-zinc-950"
+                        }`}
+                      >
+                        بازگشت به حساب کاربری
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Preserve guaranteed readable contrast inside dark-designed existing tabs when light pill theme is active */}
+                  {activeTab !== "appearance" &&
+                    activeTab !== "tools" &&
+                    activeTab !== "account" &&
+                    activeTab !== "pricing" &&
+                    activeTab !== "admin" && (
+                    <div
+                      className={
+                        isLightPill
+                          ? "rounded-2xl bg-[#0B0D12] p-4 text-zinc-100 border border-zinc-900/15"
+                          : ""
+                      }
+                    >
+                      {activeTab === "studio" && (
+                        <StudioTab
+                          currentText={currentText}
+                          onTextChange={props.onTextChange}
+                          canUndo={props.canUndo}
+                          canRedo={props.canRedo}
+                          onUndo={props.onUndo}
+                          onRedo={props.onRedo}
+                          interimText={props.interimText}
+                          isRecording={isRecording}
+                          isProcessing={isProcessing}
+                          processingLabel={processingLabel}
+                          recordingSeconds={recordingSeconds}
+                          lastDurationSec={props.lastDurationSec}
+                          lastLatencyMs={props.lastLatencyMs}
+                          errorMessage={props.errorMessage}
+                          appearance={appearance}
+                          onAppearanceChange={props.onAppearanceChange}
+                          engineConfig={props.engineConfig}
+                          onEngineConfigChange={props.onEngineConfigChange}
+                          onToggleRecord={onToggleRecord}
+                          onUploadFile={onUploadFile}
+                          onTransform={props.onTransform}
+                          isTransforming={props.isTransforming}
+                          onReadAloud={props.onReadAloud}
+                          onStopSpeaking={props.onStopSpeaking}
+                          isSpeaking={props.isSpeaking}
+                          onNotify={props.onNotify}
+                          focusRemainingSec={props.focusRemainingSec}
+                          focusRunning={props.focusRunning}
+                          focusTotalSec={props.focusTotalSec}
+                          onStartFocus={props.onStartFocus}
+                          onToggleFocusPause={props.onToggleFocusPause}
+                          onResetFocus={props.onResetFocus}
+                        />
+                      )}
+
+                      {activeTab === "engine" && (
+                        <EngineTab
+                          config={props.engineConfig}
+                          onChange={props.onEngineConfigChange}
+                          cloudAvailable={props.cloudAvailable}
+                          freeChecks={props.freeChecks}
+                          isCheckingFree={props.isCheckingFree}
+                          onCheckFreeEndpoints={props.onCheckFreeEndpoints}
+                          usageStats={props.usageStats}
+                          onResetUsage={props.onResetUsage}
+                        />
+                      )}
+
+                      {activeTab === "models" && (
+                        <ModelsTab
+                          hardware={props.hardware}
+                          onRescanHardware={props.onRescanHardware}
+                          probes={props.probes}
+                          isProbing={props.isProbing}
+                          onProbeServers={props.onProbeServers}
+                          registeredModels={props.registeredModels}
+                          onAddRegisteredModel={props.onAddRegisteredModel}
+                          onRemoveRegisteredModel={props.onRemoveRegisteredModel}
+                          onActivateLocalServer={props.onActivateLocalServer}
+                        />
+                      )}
+
+                      {activeTab === "history" && (
+                        <HistoryTab
+                          entries={props.history}
+                          onLoadEntry={props.onLoadHistoryEntry}
+                          onTogglePin={props.onTogglePinHistory}
+                          onDeleteEntry={props.onDeleteHistory}
+                          onClearAll={props.onClearHistory}
+                          onImportEntries={props.onImportHistory}
+                          onNotify={props.onNotify}
+                        />
+                      )}
+
+                      {activeTab === "windows" && (
+                        <WindowsTab
+                          appearance={appearance}
+                          engine={props.engineConfig}
+                          onAppearanceChange={props.onAppearanceChange}
+                          onOpenOnboarding={props.onOpenOnboarding}
+                          onOpenInfo={() => onTabChange("info")}
+                          onNotify={props.onNotify}
+                        />
+                      )}
+
+                      {activeTab === "info" && (
+                        <InfoTab
+                          appearance={appearance}
+                          engineConfig={props.engineConfig}
+                          hardware={props.hardware}
+                          lastError={props.errorMessage}
+                          onOpenOnboarding={props.onOpenOnboarding}
+                          onNotify={props.onNotify}
+                        />
+                      )}
+                    </div>
+                  )}
+                </Suspense>
+              </div>
             </div>
           </div>
         )}

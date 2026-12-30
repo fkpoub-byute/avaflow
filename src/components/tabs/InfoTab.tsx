@@ -5,6 +5,7 @@ import {
   Copy,
   ExternalLink,
   HardDrive,
+  History,
   Lock,
   Mail,
   RefreshCw,
@@ -39,7 +40,7 @@ const OPEN_SOURCE_LICENSES = [
   { name: "Lucide Icons", license: "ISC", role: "آیکون‌های برداری تمیز" },
   { name: "whisper.cpp & GGML Models", license: "MIT", role: "موتور آفلاین تبدیل صوت به متن" },
   { name: "Faster-Whisper / OpenAI Whisper", license: "MIT", role: "معماری مدل‌های تشخیص گفتار" },
-  { name: "Piper TTS (آینده)", license: "MIT", role: "موتور آفلاین تبدیل متن به صوت" },
+  { name: "Piper TTS", license: "MIT", role: "موتور آفلاین تبدیل متن به صوت" },
   { name: "Vazirmatn Font", license: "SIL OFL 1.1", role: "فونت فارسی خوانا و استاندارد" },
 ];
 
@@ -51,7 +52,7 @@ export function InfoTab({
   onOpenOnboarding,
   onNotify,
 }: InfoTabProps) {
-  const [section, setSection] = useState<"privacy" | "support" | "licenses">("privacy");
+  const [section, setSection] = useState<"privacy" | "support" | "changelog" | "licenses">("privacy");
   const [userNote, setUserNote] = useState("");
   const [copiedReport, setCopiedReport] = useState(false);
   const [busyReport, setBusyReport] = useState(false);
@@ -127,9 +128,10 @@ export function InfoTab({
       {/* Sub-navigation */}
       <div className="flex items-center gap-1 rounded-xl bg-white/[0.04] p-1 border border-white/[0.07]">
         {[
-          { id: "privacy" as const, label: "حریم خصوصی و امنیت", icon: ShieldCheck },
-          { id: "support" as const, label: "پشتیبانی و گزارش باگ", icon: Bug },
-          { id: "licenses" as const, label: "مجوزهای متن‌باز", icon: Scale },
+          { id: "privacy" as const, label: "حریم خصوصی", icon: ShieldCheck },
+          { id: "changelog" as const, label: "نسخه‌ها", icon: History },
+          { id: "support" as const, label: "پشتیبانی", icon: Bug },
+          { id: "licenses" as const, label: "مجوزها", icon: Scale },
         ].map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
@@ -273,6 +275,92 @@ export function InfoTab({
               <ExternalLink className="h-3 w-3 opacity-70" />
             </a>
           </div>
+        </div>
+      )}
+
+      {/* VERSION CHANGELOG */}
+      {section === "changelog" && (
+        <div className="space-y-2.5 animate-panel-in">
+          {[
+            {
+              ver: "3.0.1",
+              badge: "فعلی",
+              items: [
+                "سوالات متداول جامع (۱۶ سوال دسته‌بندی‌شده) با مدیریت و انتشار لحظه‌ای از پنل ادمین",
+                "تأییدیه و پیام دلیل هنگام تغییر زمان کاربر + اعلان داخل حساب و لغو مستقل هر شارژ دستی",
+                "حذف تب «به‌زودی» و یادداشت‌های داخلی توسعه‌دهنده از رابط کاربری",
+                "رفع پایداری راه‌اندازی خودکار در ویندوز با همگام‌سازی رجیستری و بررسی مجدد هنگام بوت",
+              ],
+            },
+            {
+              ver: "3.0.0",
+              badge: "",
+              items: [
+                "تبدیل پلن‌ها به بسته‌های زمانی دائمی (دقیقه/ثانیه واقعی) با نام‌گذاری استارتر، پلاس، پرو و استودیو",
+                "افزودن پس‌زمینه و آیکون مجزا برای هر بسته + تضمین دائمی بودن و بخش سوالات متداول (FAQ)",
+                "بررسی مدت صوت در سمت سرور و همگام‌سازی کامل نسخه‌ها برای انتشار GitHub",
+              ],
+            },
+            {
+              ver: "2.9.0",
+              badge: "",
+              items: [
+                "افزایش سرعت تبدیل صوت لوکال و ابری + تشخیص هوشمند فارسی-انگلیسی و اعداد",
+                "رفع خطای موتور تزریق مستقیم متن ویندوز و کش ابزار بومی",
+                "حفظ فقط چشم‌های نقطه‌ای، پیکسلی و ساعت + رفع کنتراست تم‌های روشن",
+                "حذف خط بالای داینامیک آیلند، بازطراحی داک هاور و افزودن کد تخفیف و پنل مدیریت",
+              ],
+            },
+            {
+              ver: "2.8.0",
+              badge: "",
+              items: [
+                "بهینه‌سازی سنگین سرعت بارگذاری، تقسیم باندل‌ها و فشرده‌سازی پاسخ‌های سرور",
+              ],
+            },
+            {
+              ver: "2.7.0",
+              badge: "",
+              items: [
+                "سخت‌سازی امنیت پرداخت‌ها، حفاظت از داده‌های محلی و افزودن گزارش ممیزی امنیتی",
+              ],
+            },
+            {
+              ver: "2.5.0",
+              badge: "",
+              items: [
+                "پیاده‌سازی درگاه پرداخت ایرانی زرین‌پال، کد هدیه و پنل مدیریت کاربران",
+              ],
+            },
+            {
+              ver: "2.3.0",
+              badge: "",
+              items: [
+                "افزودن حساب کاربری گوگل و همگام‌سازی ابری واژه‌نامه، عبارات آماده و تنظیمات ظاهر",
+              ],
+            },
+          ].map((rel) => (
+            <div
+              key={rel.ver}
+              className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-bold text-zinc-100" dir="ltr">
+                  v{rel.ver}
+                </span>
+                {rel.badge && (
+                  <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    {rel.badge}
+                  </span>
+                )}
+              </div>
+              <ul className="space-y-1 text-[11px] text-zinc-400 list-disc pr-4 leading-relaxed">
+                {rel.items.map((it) => (
+                  <li key={it}>{it}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       )}
 

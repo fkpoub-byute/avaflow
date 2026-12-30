@@ -1,0 +1,252 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, plan metadata, and daily quota configuration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the Ava Flow account hub.",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified account email (strictly owner-only PII).",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL (empty string or HTTPS URL).",
+          "maxLength": 500
+        },
+        "plan": {
+          "type": "string",
+          "description": "Subscription tier (client can only initialize as free).",
+          "enum": ["free", "pro"]
+        },
+        "dailyCloudLimit": {
+          "type": "integer",
+          "description": "Maximum daily cloud requests allowed for this plan."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent active session."
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "plan", "dailyCloudLimit", "createdAt", "updatedAt", "lastActiveAt"]
+    },
+    "AppearancePreference": {
+      "title": "AppearancePreference",
+      "description": "Synced Dynamic Island appearance preferences for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "themeId": {
+          "type": "string",
+          "description": "Selected capsule theme identifier.",
+          "maxLength": 40
+        },
+        "eyeStyle": {
+          "type": "string",
+          "description": "Selected eye/face style identifier.",
+          "maxLength": 24
+        },
+        "ledColor": {
+          "type": "string",
+          "description": "Selected LED accent palette identifier.",
+          "maxLength": 24
+        },
+        "capsuleMaterial": {
+          "type": "string",
+          "description": "Capsule material finish.",
+          "maxLength": 24
+        },
+        "desktopTheme": {
+          "type": "string",
+          "description": "Page backdrop polarity.",
+          "enum": ["dark", "light"]
+        },
+        "scale": {
+          "type": "string",
+          "description": "Capsule scale preset.",
+          "enum": ["compact", "standard", "large"]
+        },
+        "position": {
+          "type": "string",
+          "description": "Capsule docking position.",
+          "enum": ["top-center", "top-right", "top-left", "bottom-center"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last appearance sync."
+        }
+      },
+      "required": ["ownerId", "themeId", "eyeStyle", "ledColor", "capsuleMaterial", "desktopTheme", "scale", "position", "updatedAt"]
+    },
+    "CloudSnippet": {
+      "title": "CloudSnippet",
+      "description": "Reusable text snippet synced to the user's account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short snippet title.",
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "description": "Snippet body text.",
+          "maxLength": 4000
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the snippet is pinned at top."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snippet was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snippet was last updated."
+        }
+      },
+      "required": ["ownerId", "title", "body", "pinned", "createdAt", "updatedAt"]
+    },
+    "CloudVocabRule": {
+      "title": "CloudVocabRule",
+      "description": "Personal speech-to-text auto-replace vocabulary rule.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "from": {
+          "type": "string",
+          "description": "Mistaken recognized phrase to replace.",
+          "maxLength": 120
+        },
+        "to": {
+          "type": "string",
+          "description": "Corrected replacement phrase.",
+          "maxLength": 120
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the rule is currently active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when rule was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when rule was last updated."
+        }
+      },
+      "required": ["ownerId", "from", "to", "enabled", "createdAt", "updatedAt"]
+    },
+    "CloudUsageLog": {
+      "title": "CloudUsageLog",
+      "description": "Append-only summary entry of a cloud AI operation performed by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Cloud operation kind.",
+          "enum": ["stt", "transform", "tts"]
+        },
+        "model": {
+          "type": "string",
+          "description": "Model identifier used for the request.",
+          "maxLength": 80
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Audio duration in seconds (0 for text-only tasks)."
+        },
+        "totalTokens": {
+          "type": "number",
+          "description": "Reported or estimated token count for this operation."
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "UTC day key in YYYY-MM-DD format.",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when log entry was recorded."
+        }
+      },
+      "required": ["ownerId", "kind", "model", "durationSec", "totalTokens", "dayKey", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and plan metadata. Owner-only read/write; plan and dailyCloudLimit immutable by clients."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppearancePreference" },
+      "description": "User-synced appearance preferences (document ID: appearance)."
+    },
+    "/users/{userId}/snippets/{snippetId}": {
+      "schema": { "$ref": "#/entities/CloudSnippet" },
+      "description": "Personal reusable text snippets synced across sessions and devices."
+    },
+    "/users/{userId}/vocab/{ruleId}": {
+      "schema": { "$ref": "#/entities/CloudVocabRule" },
+      "description": "Personal auto-replace dictation vocabulary rules."
+    },
+    "/users/{userId}/usageLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CloudUsageLog" },
+      "description": "Immutable append-only activity log of cloud STT, transform, and TTS requests."
+    }
+  }
+}

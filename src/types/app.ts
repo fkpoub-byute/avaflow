@@ -21,7 +21,23 @@ export type FaceEmotion =
   | "offline"
   | "online";
 
-export type EyeStyle = "dual";
+export type EyeStyle =
+  | "classic"
+  | "dots"
+  | "lines"
+  | "robot"
+  | "pixel"
+  | "googly"
+  | "cat"
+  | "visor"
+  | "clock"
+  | "dual";
+
+export const EYE_STYLE_LIST: { id: Exclude<EyeStyle, "dual">; label: string; desc: string }[] = [
+  { id: "dots", label: "نقطه‌ای", desc: "چهره ماتریسی زنده با هماهنگی کامل با تم روشن و تیره" },
+  { id: "pixel", label: "پیکسلی", desc: "چشم‌های مربعی و رترو با تمام ۲۱ حالت" },
+  { id: "clock", label: "ساعت", desc: "نمایش تمیز و مینیمال ساعت دیجیتال" },
+];
 
 export type DotShape = "circle" | "squircle" | "diamond";
 
@@ -33,14 +49,23 @@ export type IslandPosition = "top-center" | "top-right" | "top-left" | "bottom-c
 
 export type IslandScale = "compact" | "standard" | "large";
 
-export type ThemeCategory = "event" | "seasonal" | "minimal";
+export type ThemeCategory = "minimal" | "animated" | "event" | "seasonal";
 
 export type SeasonalThemeId =
   | "obsidian"
   | "graphite"
+  | "paper"
+  | "sand"
   | "slate"
   | "midnight"
   | "pureSilver"
+  | "nebula"
+  | "crystal"
+  | "ember"
+  | "reactor"
+  | "venom"
+  | "aurora"
+  | "neon"
   | "snow"
   | "christmas"
   | "yalda"
@@ -52,19 +77,22 @@ export type SeasonalThemeId =
   | "ramadan"
   | "ocean"
   | "sunset"
-  | "aurora"
   | "retro";
 
 export type SoundPackId = "cute-robot" | "soft-organic" | "crisp-digital" | "glass-minimal";
 
 export type IslandTab =
   | "studio"
+  | "tools"
   | "tts"
   | "engine"
   | "models"
   | "history"
   | "appearance"
   | "windows"
+  | "account"
+  | "pricing"
+  | "admin"
   | "info";
 
 export type EngineType =
@@ -96,7 +124,7 @@ export type TtsEngineType =
 
 export type OutputFormat = "plain" | "timestamps" | "srt" | "vtt";
 
-export type LanguageCode = "fa-IR" | "en-US";
+export type LanguageCode = "auto" | "fa-IR" | "en-US";
 
 export type TransformTask =
   | "cleanup"
@@ -458,6 +486,7 @@ export const SOUND_PACK_LABELS: { id: SoundPackId; label: string; desc: string }
 ];
 
 export const LANGUAGE_OPTIONS: { code: LanguageCode; label: string }[] = [
+  { code: "auto", label: "هوشمند (فارسی + English + اعداد)" },
   { code: "fa-IR", label: "فارسی" },
   { code: "en-US", label: "English" },
 ];
