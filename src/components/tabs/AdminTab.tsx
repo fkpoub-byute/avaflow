@@ -5,11 +5,14 @@ import {
   Coins,
   Copy,
   CreditCard,
+  Eye,
   HelpCircle,
   KeyRound,
+  Landmark,
   Loader2,
   Plus,
   Power,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Save,
@@ -17,6 +20,7 @@ import {
   Tag,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { copyToClipboard } from "../../utils/clipboard";
@@ -31,12 +35,44 @@ interface AdminOverview {
   totalSecondsUsed: number;
   totalRevenueToman: number;
   paidPaymentsCount: number;
+  pendingReceiptsCount?: number;
   unusedLicensesCount: number;
   activeCouponsCount: number;
   securityWarningsCount?: number;
   estimatedCostToman: number;
   zarinpalConfigured: boolean;
   zarinpalSandbox: boolean;
+}
+
+interface BankTransferConfig {
+  enabled: boolean;
+  bankName: string;
+  accountHolder: string;
+  cardNumber: string;
+  iban: string;
+  instructions: string;
+}
+
+interface AdminReceiptRow {
+  id: string;
+  uid: string;
+  email: string;
+  productId: string;
+  productTitle: string;
+  minutesAmount: number;
+  secondsAmount: number;
+  amountToman: number;
+  discountToman: number;
+  couponCode: string | null;
+  trackingCode: string;
+  senderCardLast4: string;
+  userNote: string;
+  hasImage: boolean;
+  status: "pending" | "approved" | "rejected";
+  adminNote: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
 }
 
 interface AdminAuditRow {
@@ -186,6 +222,20 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
   const [coupons, setCoupons] = useState<AdminCouponRow[]>([]);
   const [licenses, setLicenses] = useState<AdminLicenseRow[]>([]);
   const [payments, setPayments] = useState<AdminPaymentRow[]>([]);
+  const [receipts, setReceipts] = useState<AdminReceiptRow[]>([]);
+  const [receiptFilter, setReceiptFilter] = useState<"all" | "pending" | "approved" | "rejected">("pending");
+  const [receiptNotes, setReceiptNotes] = useState<Record<string, string>>({});
+  const [bankCfg, setBankCfg] = useState<BankTransferConfig>({
+    enabled: true,
+    bankName: "",
+    accountHolder: "",
+    cardNumber: "",
+    iban: "",
+    instructions: "",
+  });
+  const [previewReceiptId, setPreviewReceiptId] = useState<string | null>(null);
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [grants, setGrants] = useState<AdminGrantRow[]>([]);
   const [faqs, setFaqs] = useState<AdminFaqRow[]>([]);
   const [auditEvents, setAuditEvents] = useState<AdminAuditRow[]>([]);
@@ -265,13 +315,14 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, uRes, prRes, cpRes, lRes, pRes, gRes, fRes, aRes] = await Promise.all([
+      const [ovRes, uRes, prRes, cpRes, lRes, pRes, rRes, gRes, fRes, aRes] = await Promise.all([
         authFetch("/api/admin/overview"),
         authFetch("/api/admin/users"),
         authFetch("/api/admin/products"),
         authFetch("/api/admin/coupons"),
         authFetch("/api/admin/licenses"),
         authFetch("/api/admin/payments"),
+        authFetch("/api/admin/receipts"),
         authFetch("/api/admin/grants"),
         authFetch("/api/admin/faqs"),
         authFetch("/api/admin/audit"),
@@ -284,13 +335,14 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
         setError("بارگذاری اطلاعات مدیریت انجام نشد.");
         return;
       }
-      const [ov, u, pr, cp, l, p, g, f, a] = await Promise.all([
+      const [ov, u, pr, cp, l, p, rData, g, f, a] = await Promise.all([
         ovRes.json(),
         uRes.json(),
         prRes.json(),
         cpRes.json(),
         lRes.json(),
         pRes.json(),
+        rRes.json(),
         gRes.json(),
         fRes.json(),
         aRes.json(),
@@ -307,6 +359,10 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
       setCoupons(Array.isArray(cp?.coupons) ? cp.coupons : []);
       setLicenses(Array.isArray(l?.licenses) ? l.licenses : []);
       setPayments(Array.isArray(p?.payments) ? p.payments : []);
+      setReceipts(Array.isArray(rData?.receipts) ? rData.receipts : []);
+      if (rData?.bankTransferConfig) {
+        setBankCfg(rData.bankTransferConfig as BankTransferConfig);
+      }
       setGrants(Array.isArray(g?.grants) ? g.grants : []);
       setFaqs(Array.isArray(f?.faqs) ? f.faqs : []);
       setAuditEvents(Array.isArray(a?.events) ? a.events : []);
@@ -320,6 +376,91 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+    };
+  }, [previewBlobUrl]);
+
+  const closeReceiptPreview = () => {
+    if (previewBlobUrl) URL.revokeObjectURL(previewBlobUrl);
+    setPreviewBlobUrl(null);
+    setPreviewReceiptId(null);
+  };
+
+  const openReceiptPreview = async (receiptId: string) => {
+    closeReceiptPreview();
+    setPreviewReceiptId(receiptId);
+    setPreviewLoading(true);
+    try {
+      const token = await getIdToken();
+      if (!token) throw new Error("unauthorized");
+      const res = await fetch(`/api/admin/receipts/${encodeURIComponent(receiptId)}/image`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        onNotify("تصویر رسید یافت نشد یا دسترسی غیرمجاز است.");
+        setPreviewReceiptId(null);
+        return;
+      }
+      const blob = await res.blob();
+      setPreviewBlobUrl(URL.createObjectURL(blob));
+    } catch {
+      onNotify("خطا در دریافت تصویر رسید.");
+      setPreviewReceiptId(null);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleSaveBankConfig = async () => {
+    setBusy("bank-config");
+    try {
+      const res = await authFetch("/api/admin/bank-config", {
+        method: "POST",
+        body: JSON.stringify(bankCfg),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify(data?.error || "ذخیره تنظیمات کارت‌به‌کارت ناموفق بود.");
+        return;
+      }
+      if (data?.config) setBankCfg(data.config as BankTransferConfig);
+      onNotify("اطلاعات کارت‌به‌کارت با موفقیت ذخیره شد.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleReviewReceipt = async (receiptId: string, decision: "approve" | "reject") => {
+    setBusy(`rcp:${receiptId}`);
+    try {
+      const note = (receiptNotes[receiptId] || "").trim();
+      const res = await authFetch(`/api/admin/receipts/${encodeURIComponent(receiptId)}/${decision}`, {
+        method: "POST",
+        body: JSON.stringify({ adminNote: note }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify(data?.error || "عملیات روی رسید انجام نشد.");
+        return;
+      }
+      onNotify(
+        decision === "approve"
+          ? "رسید تأیید شد و زمان خریداری‌شده به‌صورت خودکار به حساب کاربر اضافه شد."
+          : "رسید رد شد و دلیل به کاربر اطلاع داده شد.",
+      );
+      setReceiptNotes((prev) => {
+        const next = { ...prev };
+        delete next[receiptId];
+        return next;
+      });
+      await loadAll();
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const productLabel = (id: string) => products.find((p) => p.id === id)?.title || id;
 
@@ -684,7 +825,7 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
             {
               label: "درآمد تاییدشده",
               value: fmtToman(overview.totalRevenueToman),
-              sub: `${fmtNum(overview.paidPaymentsCount)} تراکنش موفق`,
+              sub: `${fmtNum(overview.paidPaymentsCount)} موفق${overview.pendingReceiptsCount ? ` · ${fmtNum(overview.pendingReceiptsCount)} رسید منتظر` : ""}`,
             },
             {
               label: "مصرف کل ابری",
@@ -715,18 +856,23 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
             { id: "coupons", label: "کد تخفیف", icon: Tag },
             { id: "licenses", label: "کد هدیه", icon: KeyRound },
             { id: "faqs", label: "سوالات متداول", icon: HelpCircle },
-            { id: "payments", label: "تراکنش‌ها", icon: CreditCard },
+            { id: "payments", label: `رسیدها و تراکنش‌ها${overview?.pendingReceiptsCount ? ` (${fmtNum(overview.pendingReceiptsCount)})` : ""}`, icon: CreditCard },
             { id: "audit", label: "امنیت", icon: ShieldCheck },
           ] as const
         ).map((t) => {
           const Icon = t.icon;
+          const isPendingHighlight = t.id === "payments" && Boolean(overview?.pendingReceiptsCount);
           return (
             <button
               key={t.id}
               type="button"
               onClick={() => setSection(t.id)}
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                section === t.id ? segActive : segIdle
+                section === t.id
+                  ? segActive
+                  : isPendingHighlight
+                    ? "text-amber-400 hover:text-amber-300"
+                    : segIdle
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -1552,55 +1698,301 @@ export function AdminTab({ onNotify, isLightSurface = false }: AdminTabProps) {
             </div>
           )}
 
-          {/* PAYMENTS */}
+          {/* PAYMENTS & CARD-TO-CARD RECEIPTS */}
           {section === "payments" && (
-            <div className="space-y-2 max-h-72 overflow-y-auto pl-1">
-              {payments.length === 0 ? (
-                <div className={`rounded-2xl border p-6 text-center text-xs ${cardCls} ${textSub}`}>
-                  هنوز تراکنش زرین‌پال ثبت نشده است.
-                </div>
-              ) : (
-                payments.map((p) => (
-                  <div
-                    key={p.id}
-                    className={`rounded-2xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${cardCls}`}
+            <div className="space-y-4">
+              {/* Bank transfer configuration */}
+              <div className={`rounded-2xl border p-3.5 space-y-2.5 ${cardCls}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Landmark className={`h-4 w-4 ${textMain}`} />
+                    <span className={`text-xs font-bold ${textMain}`}>تنظیمات حساب کارت‌به‌کارت</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBankCfg((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`rounded-lg px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer ${
+                      bankCfg.enabled
+                        ? "bg-emerald-500/15 text-emerald-400"
+                        : "bg-white/[0.08] text-zinc-400"
+                    }`}
                   >
-                    <div className="min-w-0">
-                      <div className={`text-xs font-semibold ${textMain}`}>
-                        {p.productTitle || productLabel(p.productId)}
-                        {p.minutesAmount ? ` (+${fmtNum(p.minutesAmount)} دقیقه)` : ""} · {fmtToman(p.amountToman)}
-                        {p.couponCode ? ` · کد ${p.couponCode}` : ""}
-                      </div>
-                      <div className={`text-[10.5px] font-mono mt-0.5 ${textSub}`} dir="ltr">
-                        {p.email || "—"} · {p.refId ? `Ref: ${p.refId}` : p.authority.slice(0, 14)}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 text-[10.5px]">
-                      {p.sandbox && <span className="text-amber-400">تست</span>}
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                          p.status === "paid"
-                            ? "bg-emerald-500/15 text-emerald-400"
-                            : p.status === "failed" || p.status === "expired"
-                              ? "bg-rose-500/15 text-rose-400"
-                              : "bg-white/[0.08] text-zinc-400"
+                    {bankCfg.enabled ? "درگاه رسید: فعال" : "درگاه رسید: خاموش"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={bankCfg.bankName}
+                    onChange={(e) => setBankCfg((p) => ({ ...p, bankName: e.target.value }))}
+                    placeholder="نام بانک (مثلاً: سامان / ملت)"
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] outline-none ${fieldCls}`}
+                  />
+                  <input
+                    type="text"
+                    value={bankCfg.accountHolder}
+                    onChange={(e) => setBankCfg((p) => ({ ...p, accountHolder: e.target.value }))}
+                    placeholder="نام صاحب حساب"
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] outline-none ${fieldCls}`}
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={bankCfg.cardNumber}
+                    onChange={(e) =>
+                      setBankCfg((p) => ({
+                        ...p,
+                        cardNumber: e.target.value.replace(/[^0-9]/g, "").slice(0, 16),
+                      }))
+                    }
+                    placeholder="شماره کارت ۱۶ رقمی (بدون فاصله)"
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-mono outline-none ${fieldCls}`}
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={bankCfg.iban}
+                    onChange={(e) => setBankCfg((p) => ({ ...p, iban: e.target.value.toUpperCase().slice(0, 26) }))}
+                    placeholder="شماره شبا (اختیاری: IR...)"
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-mono outline-none ${fieldCls}`}
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={bankCfg.instructions}
+                  onChange={(e) => setBankCfg((p) => ({ ...p, instructions: e.target.value }))}
+                  placeholder="توضیحات راهنما برای کاربران..."
+                  className={`w-full rounded-lg border px-2.5 py-1.5 text-[11px] outline-none resize-none ${fieldCls}`}
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={busy === "bank-config"}
+                    onClick={() => void handleSaveBankConfig()}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 ${segActive}`}
+                  >
+                    {busy === "bank-config" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                    <span>ذخیره اطلاعات کارت</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Submitted receipts approval queue */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Receipt className={`h-4 w-4 ${textMain}`} />
+                    <span className={`text-xs font-bold ${textMain}`}>
+                      رسیدهای کارت‌به‌کارت کاربران ({fmtNum(receipts.length)})
+                    </span>
+                  </div>
+                  <div className={`inline-flex items-center gap-1 rounded-lg p-0.5 ${segTrack}`}>
+                    {(
+                      [
+                        { id: "pending", label: "در انتظار" },
+                        { id: "all", label: "همه" },
+                        { id: "approved", label: "تأیید شده" },
+                        { id: "rejected", label: "رد شده" },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setReceiptFilter(f.id)}
+                        className={`rounded-md px-2 py-1 text-[10.5px] font-medium cursor-pointer ${
+                          receiptFilter === f.id ? segActive : segIdle
                         }`}
                       >
-                        {p.status === "paid"
-                          ? "موفق"
-                          : p.status === "expired"
-                            ? "منقضی"
-                            : p.status === "failed"
-                              ? "ناموفق"
-                              : p.status === "verifying"
-                                ? "در حال بررسی"
-                                : "در انتظار"}
-                      </span>
-                      <span className={textSub}>{fmtDate(p.createdAt)}</span>
-                    </div>
+                        {f.label}
+                      </button>
+                    ))}
                   </div>
-                ))
-              )}
+                </div>
+
+                {previewReceiptId && (
+                  <div className={`rounded-2xl border p-3 space-y-2 ${cardCls}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[11px] font-semibold ${textMain}`}>پیش‌نمایش خصوصی تصویر رسید ({previewReceiptId})</span>
+                      <button
+                        type="button"
+                        onClick={closeReceiptPreview}
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-lg cursor-pointer ${btnSoft}`}
+                        aria-label="بستن پیش‌نمایش"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {previewLoading ? (
+                      <div className="py-6 flex justify-center">
+                        <Loader2 className={`h-5 w-5 animate-spin ${textSub}`} />
+                      </div>
+                    ) : previewBlobUrl ? (
+                      <img
+                        src={previewBlobUrl}
+                        alt="تصویر رسید پرداخت"
+                        className="max-h-72 w-auto mx-auto rounded-xl border border-white/10 object-contain"
+                      />
+                    ) : null}
+                  </div>
+                )}
+
+                {(() => {
+                  const filtered =
+                    receiptFilter === "all"
+                      ? receipts
+                      : receipts.filter((r) => r.status === receiptFilter);
+                  if (filtered.length === 0) {
+                    return (
+                      <div className={`rounded-2xl border p-5 text-center text-xs ${cardCls} ${textSub}`}>
+                        رسیدی در این وضعیت وجود ندارد.
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2 max-h-72 overflow-y-auto pl-1">
+                      {filtered.map((r) => (
+                        <div key={r.id} className={`rounded-2xl border p-3 space-y-2 ${cardCls}`}>
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className={`text-xs font-bold ${textMain}`}>
+                                {r.productTitle} (+{fmtNum(r.minutesAmount)} دقیقه) · {fmtToman(r.amountToman)}
+                                {r.couponCode ? ` · کد ${r.couponCode}` : ""}
+                              </div>
+                              <div className={`text-[10.5px] font-mono ${textSub}`} dir="ltr">
+                                {r.email || r.uid} · Tracking: {r.trackingCode}
+                                {r.senderCardLast4 ? ` · Card: ****${r.senderCardLast4}` : ""}
+                              </div>
+                              {r.userNote && (
+                                <div className={`text-[10.5px] ${textSub}`}>یادداشت کاربر: {r.userNote}</div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {r.hasImage && (
+                                <button
+                                  type="button"
+                                  onClick={() => void openReceiptPreview(r.id)}
+                                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-medium cursor-pointer ${btnSoft}`}
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  <span>مشاهده رسید</span>
+                                </button>
+                              )}
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                                  r.status === "approved"
+                                    ? "bg-emerald-500/15 text-emerald-400"
+                                    : r.status === "rejected"
+                                      ? "bg-rose-500/15 text-rose-400"
+                                      : "bg-amber-500/15 text-amber-400"
+                                }`}
+                              >
+                                {r.status === "approved"
+                                  ? "تأیید شده"
+                                  : r.status === "rejected"
+                                    ? "رد شده"
+                                    : "در انتظار"}
+                              </span>
+                            </div>
+                          </div>
+
+                          {r.status === "pending" ? (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <input
+                                type="text"
+                                value={receiptNotes[r.id] || ""}
+                                onChange={(e) =>
+                                  setReceiptNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
+                                }
+                                placeholder="پیام اختیاری برای کاربر (یا دلیل رد)..."
+                                className={`flex-1 min-w-[160px] rounded-lg border px-2.5 py-1.5 text-[11px] outline-none ${fieldCls}`}
+                              />
+                              <button
+                                type="button"
+                                disabled={busy === `rcp:${r.id}`}
+                                onClick={() => void handleReviewReceipt(r.id, "approve")}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 px-3 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                {busy === `rcp:${r.id}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                                <span>تأیید و شارژ خودکار</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy === `rcp:${r.id}`}
+                                onClick={() => void handleReviewReceipt(r.id, "reject")}
+                                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 px-3 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                <X className="h-3 w-3" />
+                                <span>رد کردن</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div className={`text-[10.5px] ${textSub}`}>
+                              بررسی توسط {r.reviewedBy || "مدیریت"}
+                              {r.reviewedAt ? ` · ${fmtDate(r.reviewedAt)}` : ""}
+                              {r.adminNote ? ` · ${r.adminNote}` : ""}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Zarinpal online transactions */}
+              <div className="space-y-2 pt-2">
+                <div className={`text-xs font-bold ${textMain}`}>تراکنش‌های آنلاین زرین‌پال</div>
+                <div className="space-y-2 max-h-56 overflow-y-auto pl-1">
+                  {payments.length === 0 ? (
+                    <div className={`rounded-2xl border p-5 text-center text-xs ${cardCls} ${textSub}`}>
+                      هنوز تراکنش زرین‌پال ثبت نشده است.
+                    </div>
+                  ) : (
+                    payments.map((p) => (
+                      <div
+                        key={p.id}
+                        className={`rounded-2xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${cardCls}`}
+                      >
+                        <div className="min-w-0">
+                          <div className={`text-xs font-semibold ${textMain}`}>
+                            {p.productTitle || productLabel(p.productId)}
+                            {p.minutesAmount ? ` (+${fmtNum(p.minutesAmount)} دقیقه)` : ""} · {fmtToman(p.amountToman)}
+                            {p.couponCode ? ` · کد ${p.couponCode}` : ""}
+                          </div>
+                          <div className={`text-[10.5px] font-mono mt-0.5 ${textSub}`} dir="ltr">
+                            {p.email || "—"} · {p.refId ? `Ref: ${p.refId}` : p.authority.slice(0, 14)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-[10.5px]">
+                          {p.sandbox && <span className="text-amber-400">تست</span>}
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                              p.status === "paid"
+                                ? "bg-emerald-500/15 text-emerald-400"
+                                : p.status === "failed" || p.status === "expired"
+                                  ? "bg-rose-500/15 text-rose-400"
+                                  : "bg-white/[0.08] text-zinc-400"
+                            }`}
+                          >
+                            {p.status === "paid"
+                              ? "موفق"
+                              : p.status === "expired"
+                                ? "منقضی"
+                                : p.status === "failed"
+                                  ? "ناموفق"
+                                  : p.status === "verifying"
+                                    ? "در حال بررسی"
+                                    : "در انتظار"}
+                          </span>
+                          <span className={textSub}>{fmtDate(p.createdAt)}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

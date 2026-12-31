@@ -6,7 +6,7 @@ const PACKAGE_JSON = JSON.stringify(
   {
     name: "avaflow-desktop",
     productName: "AvaFlow",
-    version: "3.1.0",
+    version: "3.2.0",
     description: "Ava Flow (آوا فلو) Dynamic Island Speech-to-Text for Windows",
     main: "electron/main.cjs",
     scripts: {
@@ -225,7 +225,7 @@ const path = require("path");
 const os = require("os");
 const { execFile, execFileSync, spawn } = require("child_process");
 
-const APP_VERSION = "3.1.0";
+const APP_VERSION = "3.2.0";
 const GITHUB_OWNER = "fkpoub-byute";
 const GITHUB_REPO = "avaflow";
 const GITHUB_FALLBACK_REPO = "avaflow-releases";
@@ -281,6 +281,7 @@ function readSettings() {
       targetDisplayId: "primary",
       hotkeyAccelerator: "CommandOrControl+Space",
       autoUpdateEnabled: true,
+      autoHideFullscreen: true,
       maxBandwidthKBps: 0,
     };
   }
@@ -1842,7 +1843,7 @@ function createOverlayWindow() {
 
   // Always a real native clickable & touchable window — tight bounds keep the rest of Windows 100% free!
   mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
-  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   mainWindow.setIgnoreMouseEvents(false);
 
   const syncBounds = () => {
@@ -1858,6 +1859,7 @@ function createOverlayWindow() {
   const isAutoStartLaunch = Array.isArray(process.argv) && process.argv.includes("--autostart");
   const revealOverlayWindow = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (isHiddenByRule()) return;
     mainWindow.showInactive();
     mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
     mainWindow.moveTop();
@@ -1916,8 +1918,14 @@ function stopOverlayWatchdog() {
   }
 }
 
+function isHiddenByRule() {
+  const s = readSettings();
+  return Boolean(s.manualPaused) || Boolean(currentHiddenByApp) || Boolean(currentHiddenByFullscreen);
+}
+
 function revealOverlayNow(sendShowEvent) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!sendShowEvent && isHiddenByRule()) return;
   try {
     applyWindowMode(lastWindowModeCfg);
     if (!mainWindow.isVisible()) mainWindow.showInactive();
@@ -1936,7 +1944,7 @@ function startGazeAndHandleTimer() {
   // Ultra-lightweight native Win32 GetCursorPos (~0.002ms, zero process spawns, zero IPC when idle!)
   gazeTimer = setInterval(() => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (!mainWindow.isVisible()) return;
+    if (isHiddenByRule() || !mainWindow.isVisible()) return;
     const mode = lastWindowModeCfg.mode;
     if (mode !== "tucked" && (!gazeEnabled || mode === "onboarding")) return;
 
@@ -2021,7 +2029,10 @@ function startOverlayWatchdog() {
       rememberForegroundWindowWin32().catch(() => {});
     }
 
-    if (hiddenByRule) return;
+    if (isHiddenByRule()) {
+      if (mainWindow.isVisible()) mainWindow.hide();
+      return;
+    }
 
     // 2) Gently maintain top-most status when not actively focused
     if (now - lastZOrderKickMs > 5000 && !mainWindow.isFocused()) {
@@ -2876,7 +2887,7 @@ function registerIpcHandlers() {
     const s = readSettings();
     return {
       excludedApps: Array.isArray(s.excludedApps) ? s.excludedApps : [],
-      autoHideFullscreen: Boolean(s.autoHideFullscreen),
+      autoHideFullscreen: s.autoHideFullscreen !== false,
       manualPaused: Boolean(s.manualPaused),
       hiddenByApp: currentHiddenByApp,
       hiddenByFullscreen: currentHiddenByFullscreen,
@@ -2956,7 +2967,7 @@ function stopWin32Worker() {
 }
 
 function buildWin32WorkerScript() {
-  const dllCachePath = path.join(CONFIG_DIR, "ava-injector-v3.dll").replace(/'/g, "''");
+  const dllCachePath = path.join(CONFIG_DIR, "ava-injector-v4.dll").replace(/'/g, "''");
   return [
     "[Console]::InputEncoding = [System.Text.Encoding]::UTF8",
     "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
@@ -2983,7 +2994,14 @@ function buildWin32WorkerScript() {
     "  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }",
     "  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }",
     "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetForegroundWindow();",
+    "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetShellWindow();",
+    "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetDesktopWindow();",
+    "  [DllImport(\\"user32.dll\\")] public static extern IntPtr GetAncestor(IntPtr h, uint gaFlags);",
+    "  [DllImport(\\"user32.dll\\")] public static extern int GetWindowLong(IntPtr h, int nIndex);",
+    "  [DllImport(\\"user32.dll\\")] public static extern bool SetProcessDPIAware();",
     "  [DllImport(\\"user32.dll\\")] public static extern bool GetWindowRect(IntPtr h, out RECT r);",
+    "  [DllImport(\\"dwmapi.dll\\")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int cb);",
+    "  [DllImport(\\"shell32.dll\\")] public static extern int SHQueryUserNotificationState(out int state);",
     "  [DllImport(\\"user32.dll\\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);",
     "  [DllImport(\\"user32.dll\\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
@@ -3012,7 +3030,9 @@ function buildWin32WorkerScript() {
     "  const int SW_RESTORE = 9;",
     "  const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;",
     "  const uint TOKEN_QUERY = 0x0008;",
+    "  static bool _dpiInit = false;",
     "  static bool IsShellClass(string cls) { return cls == \\"Progman\\" || cls == \\"WorkerW\\" || cls == \\"Shell_TrayWnd\\" || cls == \\"Shell_SecondaryTrayWnd\\" || cls == \\"tooltips_class32\\"; }",
+    "  static bool IsSystemOverlayClass(string cls) { return IsShellClass(cls) || cls == \\"Windows.UI.Core.CoreWindow\\" || cls == \\"MultitaskingViewFrame\\" || cls == \\"ForegroundStaging\\" || cls == \\"XamlExplorerHostIslandWindow\\"; }",
     "  static string GetCls(IntPtr h) { StringBuilder sb = new StringBuilder(128); GetClassName(h, sb, 128); return sb.ToString(); }",
     "  static string GetTitle(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetWindowText(h, sb, 256); return sb.ToString(); }",
     "  static string GetProcName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return \\"\\"; } }",
@@ -3097,16 +3117,30 @@ function buildWin32WorkerScript() {
     "    }",
     "  }",
     "  public static bool IsFullscreen(int ownPid) {",
+    "    if (!_dpiInit) { _dpiInit = true; try { SetProcessDPIAware(); } catch {} }",
+    "    int quns = 0;",
+    "    try { if (SHQueryUserNotificationState(out quns) == 0 && (quns == 3 || quns == 4)) return true; } catch {}",
     "    IntPtr h = GetForegroundWindow();",
-    "    if (h == IntPtr.Zero) return false;",
+    "    if (h == IntPtr.Zero || h == GetShellWindow() || h == GetDesktopWindow()) return false;",
+    "    IntPtr root = GetAncestor(h, 2);",
+    "    if (root != IntPtr.Zero) h = root;",
     "    uint pid = 0; GetWindowThreadProcessId(h, out pid);",
     "    if (pid == ownPid) return false;",
-    "    if (IsShellClass(GetCls(h))) return false;",
-    "    RECT r; if (!GetWindowRect(h, out r)) return false;",
+    "    if (IsSystemOverlayClass(GetCls(h))) return false;",
+    "    RECT r; int dwmHr = -1;",
+    "    try { dwmHr = DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))); } catch { dwmHr = -1; r = new RECT(); }",
+    "    if (dwmHr != 0 && !GetWindowRect(h, out r)) return false;",
     "    IntPtr mon = MonitorFromWindow(h, 2);",
     "    MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));",
     "    if (!GetMonitorInfo(mon, ref mi)) return false;",
-    "    return r.Left <= mi.rcMonitor.Left + 2 && r.Top <= mi.rcMonitor.Top + 2 && r.Right >= mi.rcMonitor.Right - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2;",
+    "    bool coversMonitor = r.Left <= mi.rcMonitor.Left + 2 && r.Top <= mi.rcMonitor.Top + 2 && r.Right >= mi.rcMonitor.Right - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2;",
+    "    if (!coversMonitor) return false;",
+    "    if (quns == 2) return true;",
+    "    int style = GetWindowLong(h, -16);",
+    "    bool hasCaption = (style & 0x00C00000) == 0x00C00000;",
+    "    if (!hasCaption) return true;",
+    "    if (mi.rcWork.Bottom < mi.rcMonitor.Bottom - 2 && r.Bottom >= mi.rcMonitor.Bottom - 2) return true;",
+    "    return false;",
     "  }",
     "  public static string Remember(int ownPid) {",
     "    IntPtr h = GetForegroundWindow();",
@@ -3315,6 +3349,7 @@ function ensureWin32Worker() {
         if (line === "READY") {
           win32WorkerReady = true;
           logEvent("info", "Win32 injector worker ready");
+          checkRulesOnce().catch(() => {});
           continue;
         }
         try {
@@ -4002,44 +4037,53 @@ function notifyRulesStatus() {
   });
 }
 
-async function checkRulesOnce() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const s = readSettings();
-  const excluded = Array.isArray(s.excludedApps) ? s.excludedApps.map(normalizeProcName).filter(Boolean) : [];
-  const manualPaused = Boolean(s.manualPaused);
-  const autoHideFs = Boolean(s.autoHideFullscreen);
+let rulesCheckBusy = false;
 
-  let matched = "";
-  if (excluded.length > 0) {
-    const running = await listAllRunningProcessNames();
-    for (const target of excluded) {
-      if (running.has(target)) {
-        matched = target + ".exe";
-        break;
+async function checkRulesOnce() {
+  if (!mainWindow || mainWindow.isDestroyed() || rulesCheckBusy) return;
+  rulesCheckBusy = true;
+  try {
+    const s = readSettings();
+    const excluded = Array.isArray(s.excludedApps) ? s.excludedApps.map(normalizeProcName).filter(Boolean) : [];
+    const manualPaused = Boolean(s.manualPaused);
+    const autoHideFs = s.autoHideFullscreen !== false;
+
+    let matched = "";
+    if (excluded.length > 0) {
+      const running = await listAllRunningProcessNames();
+      for (const target of excluded) {
+        if (running.has(target)) {
+          matched = target + ".exe";
+          break;
+        }
       }
     }
-  }
 
-  let fsHidden = false;
-  if (!matched && !manualPaused && autoHideFs) {
-    fsHidden = await checkIsForegroundFullscreenWin32();
-  }
+    let fsHidden = false;
+    if (!matched && !manualPaused && autoHideFs) {
+      fsHidden = await checkIsForegroundFullscreenWin32();
+    }
 
-  const shouldHide = manualPaused || Boolean(matched) || fsHidden;
-  const changed = matched !== currentHiddenByApp || fsHidden !== currentHiddenByFullscreen;
-  currentHiddenByApp = matched;
-  currentHiddenByFullscreen = fsHidden;
+    const shouldHide = manualPaused || Boolean(matched) || fsHidden;
+    const changed = matched !== currentHiddenByApp || fsHidden !== currentHiddenByFullscreen;
+    currentHiddenByApp = matched;
+    currentHiddenByFullscreen = fsHidden;
 
-  if (shouldHide) {
-    if (mainWindow.isVisible()) mainWindow.hide();
-    applyIgnoreMouse(true);
-  } else if (!mainWindow.isVisible()) {
-    mainWindow.showInactive();
-  }
+    if (shouldHide) {
+      if (mainWindow.isVisible()) mainWindow.hide();
+      applyIgnoreMouse(true);
+    } else if (!mainWindow.isVisible()) {
+      mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, "screen-saver", 1);
+      mainWindow.moveTop();
+    }
 
-  if (changed) {
-    notifyRulesStatus();
-    if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
+    if (changed) {
+      notifyRulesStatus();
+      if (typeof rebuildTrayMenuFn === "function") rebuildTrayMenuFn();
+    }
+  } finally {
+    rulesCheckBusy = false;
   }
 }
 
@@ -4047,11 +4091,11 @@ function startOrStopRulesWatcher() {
   const s = readSettings();
   const hasRules =
     (Array.isArray(s.excludedApps) && s.excludedApps.length > 0) ||
-    Boolean(s.autoHideFullscreen);
+    s.autoHideFullscreen !== false;
   if (hasRules && !rulesWatchTimer) {
     rulesWatchTimer = setInterval(() => {
       checkRulesOnce().catch(() => {});
-    }, 5000);
+    }, 1200);
   } else if (!hasRules && rulesWatchTimer) {
     clearInterval(rulesWatchTimer);
     rulesWatchTimer = null;
@@ -4305,10 +4349,10 @@ if not exist "node_modules\\electron" (
 start "" cmd /c "npm start"
 `;
 
-const README_FA = `آوا فلو (Ava Flow Desktop v3.1.0) - نسخه دسکتاپ تجاری ویندوز
+const README_FA = `آوا فلو (Ava Flow Desktop v3.2.0) - نسخه دسکتاپ تجاری ویندوز
 ================================================================
 
-ویژگی‌های نسخه ۳.۱.۰:
+ویژگی‌های نسخه ۳.۲.۰:
 - دیکته زنده و تزریق لحظه‌ای مستقیم (Real-Time Live Streaming Injection) هنگام صحبت در Word، PowerPoint، Chrome، Telegram، Notepad و VS Code
 - ارتقاء موتور تزریق Win32 به ava-injector-v3.dll با مسیر فوق‌سریع unicode-fast (بدون دست‌کاری کلیپ‌بورد و بدون صف معطلی) + صف FIFO ضد تداخل حروف
 - تزریق هوشمند بدون معطلی برای اصلاح/پالایش هوش مصنوعی، همراه با حفظ دکمه‌های دستی «تزریق» و «تصحیح / پالایش»
@@ -4318,7 +4362,7 @@ const README_FA = `آوا فلو (Ava Flow Desktop v3.1.0) - نسخه دسکتا
 
 نحوه انتشار آپدیت خودکار در GitHub:
 1. محتویات این پوشه را در مخزن github.com/fkpoub-byute/avaflow قرار دهید.
-2. یک تگ جدید Push کنید (مثلاً: git tag v3.1.0 && git push --tags).
+2. یک تگ جدید Push کنید (مثلاً: git tag v3.2.0 && git push --tags).
 3. GitHub Actions به‌صورت خودکار AvaFlow-Setup.exe و latest.yml را منتشر می‌کند و کاربران بدون نیاز به نصب مجدد آپدیت می‌شوند.
 
 پشتیبانی و گزارش باگ: ali.1600.ashrafi@gmail.com
@@ -4340,7 +4384,7 @@ const CODE_SIGNING_GUIDE_FA = `راهنمای امضای دیجیتال نصاب
 4. دو Secret زیر را اضافه کنید:
    - CSC_LINK : مقدار Base64 فایل .pfx
    - CSC_KEY_PASSWORD : رمز عبور فایل .pfx
-5. از این به بعد با Push هر تگ جدید (مثلاً git tag v3.1.0 && git push --tags)،
+5. از این به بعد با Push هر تگ جدید (مثلاً git tag v3.2.0 && git push --tags)،
    فایل AvaFlow-Setup.exe به‌صورت خودکار با الگوریتم SHA-256 امضای دیجیتال می‌شود.
    (اگر این دو Secret تنظیم نشده باشند، بیلد همچنان بدون خطا و به‌صورت Unsigned ساخته می‌شود.)
 

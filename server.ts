@@ -15,9 +15,11 @@ import {
   MIN_ZARINPAL_TOMAN,
   adminUpdateUser,
   appendAuditEvent,
+  approvePaymentReceipt,
   claimPaymentForVerification,
   createCoupon,
   createLicenses,
+  createPaymentReceipt,
   createPaymentRecord,
   deleteCoupon,
   deleteFaq,
@@ -33,24 +35,30 @@ import {
   getAdminLicensesList,
   getAdminOverview,
   getAdminPaymentsList,
+  getAdminReceipts,
   getAdminUsersList,
   getAllProducts,
+  getBankTransferConfig,
   getProductById,
   getPublicFaqs,
   getUserNotifications,
   getUserPaymentsList,
   getUserQuotaSnapshot,
+  getUserReceipts,
   markPaymentFailed,
   markPaymentPaid,
   markUserNotificationsRead,
   maskEmail,
+  readReceiptImageForAdmin,
   redeemLicense,
   refundCloudUnit,
+  rejectPaymentReceipt,
   releasePaymentVerification,
   reserveCloudUnit,
   revokeCreditGrant,
   revokeLicense,
   toggleCouponActive,
+  updateBankTransferConfig,
   upsertFaq,
   upsertProduct,
   validateCouponForProduct,
@@ -563,6 +571,7 @@ app.post("/api/account/notifications/read", async (req, res) => {
 // ===== BILLING, CREDIT PACKS, COUPONS, LICENSES & ZARINPAL (IRANIAN GATEWAY) =====
 app.get("/api/billing/plans", (_req, res) => {
   const zp = getZarinpalConfig();
+  const bank = getBankTransferConfig();
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     billingMode: "time",
@@ -570,8 +579,50 @@ app.get("/api/billing/plans", (_req, res) => {
     gateway: "zarinpal",
     zarinpalConfigured: zp.configured,
     zarinpalSandbox: zp.sandbox,
+    bankTransferConfig: bank,
     products: getAllProducts(false),
   });
+});
+
+// ===== CARD-TO-CARD RECEIPT SUBMISSION (USER) =====
+app.get("/api/payments/receipts/mine", async (req, res) => {
+  const user = await requireSignedIn(req, res);
+  if (!user) return;
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({ receipts: getUserReceipts(user.uid) });
+});
+
+app.post("/api/payments/receipts", async (req, res) => {
+  const user = await requireSignedIn(req, res, { checkOrigin: true });
+  if (!user) return;
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`rcp:u:${user.uid}`, 6) || !checkRateLimit(`rcp:ip:${ip}`, 12)) {
+    return res.status(429).json({ error: "تعداد درخواست‌های ارسال رسید زیاد است. کمی صبر کنید." });
+  }
+  if (!isPlainObject(req.body)) {
+    return res.status(400).json({ error: "درخواست نامعتبر است." });
+  }
+  const productId = typeof req.body.productId === "string" ? req.body.productId.trim() : "";
+  const couponCode = typeof req.body.couponCode === "string" ? req.body.couponCode.trim() : "";
+  const trackingCode = typeof req.body.trackingCode === "string" ? req.body.trackingCode : "";
+  const senderCardLast4 = typeof req.body.senderCardLast4 === "string" ? req.body.senderCardLast4 : "";
+  const userNote = typeof req.body.userNote === "string" ? req.body.userNote : "";
+  const imageBase64 = typeof req.body.imageBase64 === "string" ? req.body.imageBase64 : "";
+
+  const result = createPaymentReceipt({
+    uid: user.uid,
+    email: user.email || "",
+    productId,
+    couponCode,
+    trackingCode,
+    senderCardLast4,
+    userNote,
+    imageBase64,
+  });
+  if (!result.ok) {
+    return res.status(result.statusCode || 400).json({ error: result.error });
+  }
+  return res.json({ ok: true, receipt: result.receipt });
 });
 
 app.get("/api/billing/faqs", (_req, res) => {
@@ -1069,6 +1120,85 @@ app.get("/api/admin/payments", async (req, res) => {
   return res.json({ payments: getAdminPaymentsList() });
 });
 
+app.get("/api/admin/receipts", async (req, res) => {
+  const admin = await requireAdmin(req, res);
+  if (!admin) return;
+  res.setHeader("Cache-Control", "no-store");
+  return res.json({
+    receipts: getAdminReceipts(),
+    bankTransferConfig: getBankTransferConfig(),
+  });
+});
+
+app.post("/api/admin/bank-config", async (req, res) => {
+  const admin = await requireAdmin(req, res, true);
+  if (!admin) return;
+  if (!isPlainObject(req.body)) {
+    return res.status(400).json({ error: "درخواست نامعتبر است." });
+  }
+  const result = updateBankTransferConfig(
+    {
+      enabled: typeof req.body.enabled === "boolean" ? req.body.enabled : undefined,
+      bankName: typeof req.body.bankName === "string" ? req.body.bankName : undefined,
+      accountHolder: typeof req.body.accountHolder === "string" ? req.body.accountHolder : undefined,
+      cardNumber: typeof req.body.cardNumber === "string" ? req.body.cardNumber : undefined,
+      iban: typeof req.body.iban === "string" ? req.body.iban : undefined,
+      instructions: typeof req.body.instructions === "string" ? req.body.instructions : undefined,
+    },
+    admin.email || admin.uid,
+  );
+  if (!result.ok) {
+    return res.status(400).json({ error: result.error });
+  }
+  return res.json({ ok: true, config: result.config });
+});
+
+app.get("/api/admin/receipts/:id/image", async (req, res) => {
+  const admin = await requireAdmin(req, res);
+  if (!admin) return;
+  const img = readReceiptImageForAdmin(String(req.params.id || ""));
+  if (!img) {
+    return res.status(404).json({ error: "تصویر رسید پیدا نشد." });
+  }
+  res.setHeader("Content-Type", img.mime);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Content-Disposition", `inline; filename="receipt.${img.ext}"`);
+  return res.send(img.buffer);
+});
+
+app.post("/api/admin/receipts/:id/approve", async (req, res) => {
+  const admin = await requireAdmin(req, res, true);
+  if (!admin) return;
+  const adminNote =
+    isPlainObject(req.body) && typeof req.body.adminNote === "string" ? req.body.adminNote : "";
+  const result = approvePaymentReceipt(
+    String(req.params.id || ""),
+    admin.email || admin.uid,
+    adminNote,
+  );
+  if (!result.ok) {
+    return res.status(400).json({ error: result.error });
+  }
+  return res.json({ ok: true, receipt: result.receipt, user: result.user });
+});
+
+app.post("/api/admin/receipts/:id/reject", async (req, res) => {
+  const admin = await requireAdmin(req, res, true);
+  if (!admin) return;
+  const adminNote =
+    isPlainObject(req.body) && typeof req.body.adminNote === "string" ? req.body.adminNote : "";
+  const result = rejectPaymentReceipt(
+    String(req.params.id || ""),
+    admin.email || admin.uid,
+    adminNote,
+  );
+  if (!result.ok) {
+    return res.status(400).json({ error: result.error });
+  }
+  return res.json({ ok: true, receipt: result.receipt });
+});
+
 app.get("/api/admin/audit", async (req, res) => {
   const admin = await requireAdmin(req, res);
   if (!admin) return;
@@ -1443,7 +1573,7 @@ app.post("/api/proxy/request", async (req, res) => {
       }
     }
     const lowerKeys = new Set(Object.keys(outHeaders).map((k) => k.toLowerCase()));
-    if (!lowerKeys.has("user-agent")) outHeaders["User-Agent"] = "AvaFlow/3.1.0";
+    if (!lowerKeys.has("user-agent")) outHeaders["User-Agent"] = "AvaFlow/3.2.0";
     if (!lowerKeys.has("accept")) outHeaders["Accept"] = "application/json, */*";
 
     let fetchBody: BodyInit | undefined;

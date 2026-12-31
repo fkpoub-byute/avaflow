@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  Cloud,
   Copy,
   Download,
   ExternalLink,
@@ -23,6 +24,7 @@ import {
   recommendTtsModelForHardware,
 } from "../../data/models";
 import type {
+  EngineConfig,
   HardwareProfile,
   LocalServerProbe,
   RegisteredLocalModel,
@@ -40,7 +42,113 @@ interface ModelsTabProps {
   onAddRegisteredModel: (model: RegisteredLocalModel) => void;
   onRemoveRegisteredModel: (id: string) => void;
   onActivateLocalServer: (url: string, modelId?: string) => void;
+  onSelectOnlineTts?: (patch: Partial<EngineConfig>) => void;
 }
+
+const ONLINE_TTS_SERVICES: {
+  id: string;
+  title: string;
+  badge: string;
+  subtitle: string;
+  desc: string;
+  patch: Partial<EngineConfig>;
+}[] = [
+  {
+    id: "online-cloud-default",
+    title: "TTS ابری پیش‌فرض آوا فلو",
+    badge: "بدون نیاز به کلید",
+    subtitle: "فارسی و انگلیسی طبیعی",
+    desc: "آماده استفاده بدون تنظیم API؛ محاسبه عادلانه از موجودی زمانی حساب.",
+    patch: { ttsEngine: "cloud-default" },
+  },
+  {
+    id: "online-browser",
+    title: "خوانش مرورگر / ویندوز",
+    badge: "رایگان · آنی",
+    subtitle: "بدون مصرف زمان",
+    desc: "پخش مستقیم با موتور صوتی سیستم‌عامل بدون دانلود مدل یا کلید API.",
+    patch: { ttsEngine: "browser-speech" },
+  },
+  {
+    id: "online-openai",
+    title: "OpenAI TTS",
+    badge: "OpenAI API",
+    subtitle: "tts-1 · alloy / nova / shimmer",
+    desc: "کیفیت استودیویی برای فارسی و انگلیسی از طریق کلید شخصی OpenAI.",
+    patch: {
+      ttsEngine: "openai-tts",
+      ttsEndpoint: "https://api.openai.com/v1/audio/speech",
+      ttsModel: "tts-1",
+      ttsVoice: "alloy",
+      ttsResponseMode: "binary",
+      ttsUseCorsProxy: true,
+    },
+  },
+  {
+    id: "online-gapgpt",
+    title: "GapGPT TTS (ایران)",
+    badge: "بدون تحریم",
+    subtitle: "tts-1 · پرداخت ریالی",
+    desc: "اتصال پایدار از داخل ایران با کلید API اختصاصی گپ‌جی‌پی‌تی.",
+    patch: {
+      ttsEngine: "openai-tts",
+      ttsEndpoint: "https://api.gapgpt.ir/v1/audio/speech",
+      ttsModel: "tts-1",
+      ttsVoice: "alloy",
+      ttsResponseMode: "binary",
+      ttsUseCorsProxy: true,
+    },
+  },
+  {
+    id: "online-avalai",
+    title: "AvalAI TTS (ایران)",
+    badge: "بدون تحریم",
+    subtitle: "tts-1 · پرداخت ریالی",
+    desc: "دسترسی مستقیم به سرویس‌های تبدیل متن به صوت از شبکه ایران.",
+    patch: {
+      ttsEngine: "openai-tts",
+      ttsEndpoint: "https://api.avalai.ir/v1/audio/speech",
+      ttsModel: "tts-1",
+      ttsVoice: "alloy",
+      ttsResponseMode: "binary",
+      ttsUseCorsProxy: true,
+    },
+  },
+  {
+    id: "online-elevenlabs",
+    title: "ElevenLabs",
+    badge: "فوق طبیعی",
+    subtitle: "eleven_multilingual_v2",
+    desc: "یکی از طبیعی‌ترین صداهای چندزبانه و فارسی؛ نیاز به کلید xi-api-key.",
+    patch: {
+      ttsEngine: "custom-tts",
+      ttsEndpoint: "https://api.elevenlabs.io/v1/text-to-speech/EXAVITQu4vr4xnSDxMaL",
+      ttsModel: "eleven_multilingual_v2",
+      ttsVoice: "EXAVITQu4vr4xnSDxMaL",
+      ttsResponseMode: "binary",
+      ttsAuthHeader: "xi-api-key",
+      ttsAuthPrefix: "",
+      ttsUseCorsProxy: true,
+    },
+  },
+  {
+    id: "online-deepgram",
+    title: "Deepgram Aura",
+    badge: "فوق سریع",
+    subtitle: "aura-asteria-en",
+    desc: "تأخیر بسیار پایین برای انگلیسی و دیالوگ‌های سریع با کلید Deepgram.",
+    patch: {
+      ttsEngine: "custom-tts",
+      ttsEndpoint: "https://api.deepgram.com/v1/speak?model=aura-asteria-en",
+      ttsModel: "aura-asteria-en",
+      ttsVoice: "aura-asteria-en",
+      ttsResponseMode: "binary",
+      ttsAuthHeader: "Authorization",
+      ttsAuthPrefix: "Token",
+      ttsUseCorsProxy: true,
+    },
+  },
+];
 
 const TIER_LABELS: Record<HardwareProfile["estimatedTier"], string> = {
   light: "سبک (CPU محور)",
@@ -61,6 +169,7 @@ export function ModelsTab({
   onAddRegisteredModel,
   onRemoveRegisteredModel,
   onActivateLocalServer,
+  onSelectOnlineTts,
 }: ModelsTabProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [manualPath, setManualPath] = useState("");
@@ -1010,7 +1119,51 @@ export function ModelsTab({
           </div>
         </div>
       ) : (
-        <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+        <div className="space-y-4 pt-2 border-t border-white/[0.08]">
+          {/* Online TTS Services (No Download Required) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Cloud className="h-4 w-4 text-sky-400 shrink-0" />
+              <div className="text-xs font-semibold text-zinc-100">
+                سرویس‌های آنلاین تبدیل متن به صوت (بدون نیاز به دانلود)
+              </div>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              اگر نمی‌خواهید مدل حجیم دانلود کنید، یکی از سرویس‌های آنلاین یا ابری زیر را انتخاب کنید تا مستقیماً به بخش تنظیمات TTS منتقل شوید.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {ONLINE_TTS_SERVICES.map((svc) => (
+                <div
+                  key={svc.id}
+                  className="rounded-2xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.055] p-3 flex flex-col justify-between gap-2.5 transition-colors"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-100">{svc.title}</span>
+                      <span className="rounded-full bg-sky-500/15 border border-sky-400/25 px-2 py-0.5 text-[10px] font-medium text-sky-300 whitespace-nowrap">
+                        {svc.badge}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] font-mono text-zinc-400" dir="ltr">
+                      {svc.subtitle}
+                    </div>
+                    <p className="text-[10.5px] text-zinc-500 leading-relaxed">{svc.desc}</p>
+                  </div>
+                  {onSelectOnlineTts && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectOnlineTts(svc.patch)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.09] hover:bg-white/[0.16] py-1.5 text-[11px] font-semibold text-zinc-100 cursor-pointer transition-colors"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      <span>انتخاب و تنظیم</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Installed local TTS models */}
           {localTtsFiles.length > 0 && (
             <div className="space-y-1.5">
@@ -1042,7 +1195,7 @@ export function ModelsTab({
             </div>
           )}
 
-          <div className="text-xs font-semibold text-zinc-100">
+          <div className="text-xs font-semibold text-zinc-100 pt-1">
             مدل‌های لوکال تبدیل متن به صوت (آفلاین — فارسی و چندزبانه)
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed">

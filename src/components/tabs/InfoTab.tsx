@@ -283,8 +283,18 @@ export function InfoTab({
         <div className="space-y-2.5 animate-panel-in">
           {[
             {
-              ver: "3.1.0",
+              ver: "3.2.0",
               badge: "فعلی",
+              items: [
+                "رفع خطای بیلد ویندوز در GitHub Actions با ارتقاء اکشن‌ها به Node.js 24، افزودن Timeout، کش و دورزدن قفل Defender و winCodeSign در بیلد بدون امضا",
+                "سیستم کامل پرداخت کارت‌به‌کارت و ارسال رسید با آپلود تصویر فشرده، ذخیره امن خصوصی و صف تأیید/رد مدیر همراه با شارژ خودکار و اعلان به کاربر",
+                "اصلاح اساسی تشخیص بازی‌ها و برنامه‌های تمام‌صفحه (ava-injector-v4.dll با SHQueryUserNotificationState، DWM Bounds، پشتیبانی DPI و فعال‌سازی پیش‌فرض)",
+                "نمایش سرویس‌های آنلاین تبدیل متن به صوت (TTS) شامل ابری پیش‌فرض، مرورگر، OpenAI، GapGPT، AvalAI، ElevenLabs و Deepgram Aura در بخش مدل‌ها",
+              ],
+            },
+            {
+              ver: "3.1.0",
+              badge: "",
               items: [
                 "دیکته زنده و تزریق لحظه‌ای مستقیم حین صحبت در Word، PowerPoint، Chrome، Telegram، Notepad و VS Code",
                 "ارتقاء موتور تزریق Win32 به ava-injector-v3.dll با مسیر فوق‌سریع unicode-fast (بدون دست‌کاری کلیپ‌بورد) و صف FIFO ضد تداخل",

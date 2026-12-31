@@ -121,7 +121,7 @@ export function WindowsTab({
 
   const excludedApps = appearance.excludedApps ?? [];
   const islandPaused = Boolean(appearance.islandPaused);
-  const autoHideFullscreen = Boolean(appearance.autoHideFullscreen);
+  const autoHideFullscreen = appearance.autoHideFullscreen ?? true;
   const autoTypeEnabled = appearance.autoTypeEnabled ?? true;
   const liveStreamInjectEnabled = appearance.liveStreamInjectEnabled ?? true;
   const autoTypeRestoreClipboard = appearance.autoTypeRestoreClipboard ?? true;

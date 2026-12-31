@@ -42,6 +42,7 @@ interface EngineTabProps {
   onCheckFreeEndpoints: () => void;
   usageStats: TokenUsageStats;
   onResetUsage: () => void;
+  initialSubTab?: EngineSubTab;
 }
 
 type EngineSubTab = "stt" | "tts" | "free";
@@ -133,8 +134,12 @@ export function EngineTab({
   onCheckFreeEndpoints,
   usageStats,
   onResetUsage,
+  initialSubTab,
 }: EngineTabProps) {
-  const [subTab, setSubTab] = useState<EngineSubTab>("stt");
+  const [subTab, setSubTab] = useState<EngineSubTab>(initialSubTab || "stt");
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showLocalAdvanced, setShowLocalAdvanced] = useState(false);
   const [showTtsAdvanced, setShowTtsAdvanced] = useState(false);
@@ -795,19 +800,64 @@ export function EngineTab({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-zinc-400 ml-1">پریست سریع TTS:</span>
                 {[
-                  { label: "OpenAI", endpoint: "https://api.openai.com/v1/audio/speech", model: "tts-1", voice: "alloy" },
-                  { label: "GapGPT (ایران)", endpoint: "https://api.gapgpt.ir/v1/audio/speech", model: "tts-1", voice: "alloy" },
-                  { label: "AvalAI (ایران)", endpoint: "https://api.avalai.ir/v1/audio/speech", model: "tts-1", voice: "alloy" },
+                  {
+                    label: "OpenAI",
+                    engine: "openai-tts" as const,
+                    endpoint: "https://api.openai.com/v1/audio/speech",
+                    model: "tts-1",
+                    voice: "alloy",
+                    authHeader: "Authorization",
+                    authPrefix: "Bearer",
+                  },
+                  {
+                    label: "GapGPT (ایران)",
+                    engine: "openai-tts" as const,
+                    endpoint: "https://api.gapgpt.ir/v1/audio/speech",
+                    model: "tts-1",
+                    voice: "alloy",
+                    authHeader: "Authorization",
+                    authPrefix: "Bearer",
+                  },
+                  {
+                    label: "AvalAI (ایران)",
+                    engine: "openai-tts" as const,
+                    endpoint: "https://api.avalai.ir/v1/audio/speech",
+                    model: "tts-1",
+                    voice: "alloy",
+                    authHeader: "Authorization",
+                    authPrefix: "Bearer",
+                  },
+                  {
+                    label: "ElevenLabs",
+                    engine: "custom-tts" as const,
+                    endpoint: "https://api.elevenlabs.io/v1/text-to-speech/EXAVITQu4vr4xnSDxMaL",
+                    model: "eleven_multilingual_v2",
+                    voice: "EXAVITQu4vr4xnSDxMaL",
+                    authHeader: "xi-api-key",
+                    authPrefix: "",
+                  },
+                  {
+                    label: "Deepgram Aura",
+                    engine: "custom-tts" as const,
+                    endpoint: "https://api.deepgram.com/v1/speak?model=aura-asteria-en",
+                    model: "aura-asteria-en",
+                    voice: "aura-asteria-en",
+                    authHeader: "Authorization",
+                    authPrefix: "Token",
+                  },
                 ].map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
                     onClick={() =>
                       onChange({
-                        ttsEngine: "openai-tts",
+                        ttsEngine: preset.engine,
                         ttsEndpoint: preset.endpoint,
                         ttsModel: preset.model,
                         ttsVoice: preset.voice,
+                        ttsResponseMode: "binary",
+                        ttsAuthHeader: preset.authHeader,
+                        ttsAuthPrefix: preset.authPrefix,
                         ttsUseCorsProxy: true,
                       })
                     }

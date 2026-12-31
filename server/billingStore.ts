@@ -195,6 +195,10 @@ export type SecurityEventKind =
   | "payment_verified"
   | "payment_failed"
   | "payment_rejected"
+  | "receipt_submitted"
+  | "receipt_approved"
+  | "receipt_rejected"
+  | "bank_config_updated"
   | "license_created"
   | "license_redeemed"
   | "license_revoked"
@@ -208,6 +212,43 @@ export type SecurityEventKind =
   | "faq_updated"
   | "auth_denied"
   | "ssrf_blocked";
+
+export interface BankTransferConfig {
+  enabled: boolean;
+  bankName: string;
+  accountHolder: string;
+  cardNumber: string;
+  iban: string;
+  instructions: string;
+  updatedAt: string;
+}
+
+export type PaymentReceiptStatus = "pending" | "approved" | "rejected";
+
+export interface PaymentReceiptRecord {
+  id: string;
+  uid: string;
+  email: string;
+  productId: ProductId;
+  productTitle: string;
+  minutesAmount: number;
+  secondsAmount: number;
+  originalAmountToman: number;
+  discountToman: number;
+  couponCode: string | null;
+  amountToman: number;
+  trackingCode: string;
+  senderCardLast4: string;
+  userNote: string;
+  hasImage: boolean;
+  imageMime: "image/jpeg" | "image/png" | "image/webp" | null;
+  imageFilename: string | null;
+  status: PaymentReceiptStatus;
+  adminNote: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
 
 export interface FaqItem {
   id: string;
@@ -241,7 +282,7 @@ export interface UserNotification {
   uid: string;
   title: string;
   message: string;
-  kind: "credit_grant" | "credit_revoked" | "info";
+  kind: "credit_grant" | "credit_revoked" | "receipt_approved" | "receipt_rejected" | "info";
   grantId?: string;
   read: boolean;
   createdAt: string;
@@ -269,6 +310,8 @@ interface BillingStoreFile {
   users: Record<string, UserBillingRecord>;
   licenses: Record<string, LicenseRecord>;
   payments: PaymentRecord[];
+  bankTransferConfig: BankTransferConfig;
+  receipts: PaymentReceiptRecord[];
   faqs: FaqItem[];
   creditGrants: CreditGrantRecord[];
   notifications: UserNotification[];
@@ -276,17 +319,55 @@ interface BillingStoreFile {
 }
 
 const DATA_DIR = path.resolve(process.cwd(), "data");
+const RECEIPTS_DIR = path.resolve(DATA_DIR, "receipts");
 const STORE_PATH = path.join(DATA_DIR, "billing-store.json");
 const MAX_PAYMENTS = 1000;
+const MAX_RECEIPTS = 1000;
+const MAX_RECEIPT_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_PENDING_RECEIPTS_PER_USER = 5;
 const MAX_AUDIT_LOGS = 500;
 const MAX_GRANTS = 500;
 const MAX_NOTIFICATIONS = 1000;
 const MAX_FAQS = 100;
+const RECEIPT_ID_REGEX = /^rcp-[0-9]{10,16}-[a-f0-9]{8}$/;
 const LICENSE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const LICENSE_REGEX = /^AVA-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const PRODUCT_ID_REGEX = /^[a-z0-9][a-z0-9_-]{2,40}$/;
 const COUPON_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{2,24}$/;
 const FAQ_ID_REGEX = /^[a-z0-9][a-z0-9_-]{2,50}$/;
+
+function createDefaultBankTransferConfig(): BankTransferConfig {
+  return {
+    enabled: true,
+    bankName: "",
+    accountHolder: "",
+    cardNumber: "",
+    iban: "",
+    instructions:
+      "پس از واریز مبلغ دقیق بسته به شماره کارت بالا، کد پیگیری و تصویر رسید را ارسال کنید. پس از بررسی و تأیید مدیریت، زمان خریداری‌شده به‌صورت خودکار به حساب شما اضافه می‌شود.",
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function sanitizeBankTransferConfig(raw: unknown): BankTransferConfig {
+  const base = createDefaultBankTransferConfig();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+  const o = raw as Record<string, unknown>;
+  const cardDigits = String(o.cardNumber || "").replace(/[^0-9]/g, "").slice(0, 16);
+  const ibanRaw = String(o.iban || "").replace(/\s+/g, "").toUpperCase();
+  const ibanClean = ibanRaw
+    ? (ibanRaw.startsWith("IR") ? ibanRaw : `IR${ibanRaw}`).replace(/[^A-Z0-9]/g, "").slice(0, 26)
+    : "";
+  return {
+    enabled: o.enabled !== false,
+    bankName: String(o.bankName || "").trim().slice(0, 60),
+    accountHolder: String(o.accountHolder || "").trim().slice(0, 80),
+    cardNumber: cardDigits,
+    iban: ibanClean,
+    instructions: String(o.instructions ?? base.instructions).trim().slice(0, 420),
+    updatedAt: typeof o.updatedAt === "string" && o.updatedAt ? o.updatedAt : base.updatedAt,
+  };
+}
 
 export const DEFAULT_FAQS: Omit<FaqItem, "updatedAt">[] = [
   {
@@ -634,6 +715,8 @@ function createEmptyStore(): BillingStoreFile {
     users: Object.create(null) as Record<string, UserBillingRecord>,
     licenses: Object.create(null) as Record<string, LicenseRecord>,
     payments: [],
+    bankTransferConfig: createDefaultBankTransferConfig(),
+    receipts: [],
     faqs: cloneDefaultFaqs(),
     creditGrants: [],
     notifications: [],
@@ -780,6 +863,13 @@ function ensureStoreLoaded(): BillingStoreFile {
         ? parsed.notifications.slice(0, MAX_NOTIFICATIONS)
         : [];
 
+      const bankTransferConfig = sanitizeBankTransferConfig(
+        (parsed as Partial<BillingStoreFile>).bankTransferConfig,
+      );
+      const receipts = Array.isArray((parsed as Partial<BillingStoreFile>).receipts)
+        ? ((parsed as Partial<BillingStoreFile>).receipts || []).slice(0, MAX_RECEIPTS)
+        : [];
+
       cachedStore = {
         version: 4,
         products,
@@ -787,6 +877,8 @@ function ensureStoreLoaded(): BillingStoreFile {
         users,
         licenses: copyToNullProto<LicenseRecord>(parsed.licenses),
         payments,
+        bankTransferConfig,
+        receipts,
         faqs,
         creditGrants,
         notifications,
@@ -1927,6 +2019,11 @@ export function getAdminOverview() {
   const unusedLicensesCount = licenses.filter((l) => !l.usedByUid && !l.revoked).length;
   const activeCouponsCount = coupons.filter((c) => c.active).length;
   const activeFaqsCount = store.faqs.filter((f) => f.active).length;
+  const pendingReceiptsCount = store.receipts.filter((r) => r.status === "pending").length;
+  const approvedReceiptsRevenueToman = store.receipts
+    .filter((r) => r.status === "approved")
+    .reduce((acc, r) => acc + Math.max(0, r.amountToman || 0), 0);
+  const approvedReceiptsCount = store.receipts.filter((r) => r.status === "approved").length;
   const securityWarningsCount = store.auditLog.filter(
     (s) => s.severity === "warn" || s.severity === "critical",
   ).length;
@@ -1935,8 +2032,9 @@ export function getAdminOverview() {
     totalUsers: users.length,
     totalSecondsRemaining,
     totalSecondsUsed,
-    totalRevenueToman,
-    paidPaymentsCount,
+    totalRevenueToman: totalRevenueToman + approvedReceiptsRevenueToman,
+    paidPaymentsCount: paidPaymentsCount + approvedReceiptsCount,
+    pendingReceiptsCount,
     unusedLicensesCount,
     activeCouponsCount,
     activeFaqsCount,
@@ -1993,4 +2091,381 @@ export function getUserPaymentsList(uid: string) {
 export function getAdminAuditList(): SecurityAuditEntry[] {
   const store = ensureStoreLoaded();
   return [...store.auditLog].slice(0, 200);
+}
+
+// ===== Card-to-Card / Bank Transfer Receipts (Private, Admin-Reviewed) =====
+function detectImageMimeFromMagic(buf: Buffer): {
+  mime: "image/jpeg" | "image/png" | "image/webp";
+  ext: "jpg" | "png" | "webp";
+} | null {
+  if (buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { mime: "image/jpeg", ext: "jpg" };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { mime: "image/png", ext: "png" };
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buf.slice(0, 4).toString("ascii") === "RIFF" &&
+    buf.slice(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return { mime: "image/webp", ext: "webp" };
+  }
+  return null;
+}
+
+function resolveSafeReceiptPath(filename: string): string | null {
+  const clean = path.basename(String(filename || ""));
+  if (!/^(rcp-[0-9]{10,16}-[a-f0-9]{8})\.(jpg|png|webp)$/.test(clean)) return null;
+  const resolved = path.resolve(RECEIPTS_DIR, clean);
+  if (!resolved.startsWith(RECEIPTS_DIR + path.sep)) return null;
+  return resolved;
+}
+
+export function getBankTransferConfig(): BankTransferConfig {
+  const store = ensureStoreLoaded();
+  return { ...store.bankTransferConfig };
+}
+
+export function updateBankTransferConfig(
+  patch: Partial<BankTransferConfig>,
+  actor: string,
+): { ok: true; config: BankTransferConfig } | { ok: false; error: string } {
+  const store = ensureStoreLoaded();
+  const next = sanitizeBankTransferConfig({
+    ...store.bankTransferConfig,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  });
+  if (next.cardNumber && next.cardNumber.length !== 16) {
+    return { ok: false, error: "شماره کارت باید دقیقاً ۱۶ رقم باشد (یا خالی بگذارید)." };
+  }
+  if (next.iban && !/^IR[0-9]{24}$/.test(next.iban)) {
+    return { ok: false, error: "شماره شبا باید با IR و دقیقاً ۲۴ رقم باشد (یا خالی بگذارید)." };
+  }
+  store.bankTransferConfig = next;
+  appendAuditEvent({
+    kind: "bank_config_updated",
+    severity: "warn",
+    actor: maskEmail(actor),
+    summary: `به‌روزرسانی اطلاعات کارت‌به‌کارت (${next.enabled ? "فعال" : "غیرفعال"}${next.cardNumber ? ` · ****${next.cardNumber.slice(-4)}` : ""})`,
+    persist: false,
+  });
+  persistStore();
+  return { ok: true, config: { ...next } };
+}
+
+export function createPaymentReceipt(params: {
+  uid: string;
+  email: string;
+  productId: ProductId;
+  couponCode?: string;
+  trackingCode: string;
+  senderCardLast4?: string;
+  userNote?: string;
+  imageBase64?: string;
+}):
+  | { ok: true; receipt: Omit<PaymentReceiptRecord, "imageFilename"> }
+  | { ok: false; error: string; statusCode?: number } {
+  const store = ensureStoreLoaded();
+  if (!store.bankTransferConfig.enabled || !store.bankTransferConfig.cardNumber) {
+    return {
+      ok: false,
+      error: "پرداخت کارت‌به‌کارت در حال حاضر فعال نیست. لطفاً با مدیریت تماس بگیرید یا از درگاه آنلاین استفاده کنید.",
+      statusCode: 400,
+    };
+  }
+
+  const product = getProductById(params.productId, false);
+  if (!product) {
+    return { ok: false, error: "بسته انتخاب‌شده نامعتبر یا غیرفعال است.", statusCode: 400 };
+  }
+
+  const pendingForUser = store.receipts.filter(
+    (r) => r.uid === params.uid && r.status === "pending",
+  ).length;
+  if (pendingForUser >= MAX_PENDING_RECEIPTS_PER_USER) {
+    return {
+      ok: false,
+      error: `حداکثر ${MAX_PENDING_RECEIPTS_PER_USER} رسید در انتظار بررسی می‌توانید همزمان داشته باشید.`,
+      statusCode: 429,
+    };
+  }
+
+  const trackingCode = String(params.trackingCode || "")
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .trim()
+    .slice(0, 64);
+  if (trackingCode.length < 4) {
+    return { ok: false, error: "لطفاً کد پیگیری / شماره مرجع واریز را وارد کنید (حداقل ۴ کاراکتر).", statusCode: 400 };
+  }
+
+  const senderCardLast4 = String(params.senderCardLast4 || "")
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[^0-9]/g, "")
+    .slice(-4);
+  const userNote = String(params.userNote || "").trim().slice(0, 300);
+
+  // Authoritative server-side price + coupon calculation (never trust client price!)
+  let originalAmountToman = product.amountToman;
+  let discountToman = 0;
+  let finalAmountToman = product.amountToman;
+  let appliedCoupon: string | null = null;
+  const rawCoupon = String(params.couponCode || "").trim().toUpperCase();
+  if (rawCoupon) {
+    const check = validateCouponForProduct(rawCoupon, product);
+    if (!check.valid) {
+      return { ok: false, error: check.error || "کد تخفیف معتبر نیست.", statusCode: 400 };
+    }
+    originalAmountToman = check.originalAmountToman;
+    discountToman = check.discountToman;
+    finalAmountToman = check.finalAmountToman;
+    appliedCoupon = check.couponCode || rawCoupon;
+  }
+
+  const receiptId = `rcp-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+  let imageFilename: string | null = null;
+  let imageMime: "image/jpeg" | "image/png" | "image/webp" | null = null;
+
+  const rawImg = typeof params.imageBase64 === "string" ? params.imageBase64.trim() : "";
+  if (rawImg) {
+    const base64Body = rawImg.includes(",") ? rawImg.slice(rawImg.indexOf(",") + 1) : rawImg;
+    if (base64Body.length > Math.ceil(MAX_RECEIPT_IMAGE_BYTES * 1.4)) {
+      return { ok: false, error: "حجم تصویر رسید باید کمتر از ۲ مگابایت باشد.", statusCode: 413 };
+    }
+    const buf = Buffer.from(base64Body, "base64");
+    if (buf.length === 0 || buf.length > MAX_RECEIPT_IMAGE_BYTES) {
+      return { ok: false, error: "تصویر رسید نامعتبر است یا حجم آن بیش از ۲ مگابایت است.", statusCode: 400 };
+    }
+    const detected = detectImageMimeFromMagic(buf);
+    if (!detected) {
+      return {
+        ok: false,
+        error: "فرمت تصویر رسید پشتیبانی نمی‌شود. فقط JPG، PNG یا WEBP مجاز است.",
+        statusCode: 400,
+      };
+    }
+    const fname = `${receiptId}.${detected.ext}`;
+    const dest = resolveSafeReceiptPath(fname);
+    if (!dest) {
+      return { ok: false, error: "خطا در ذخیره‌سازی امن تصویر رسید.", statusCode: 500 };
+    }
+    try {
+      fs.mkdirSync(RECEIPTS_DIR, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(dest, buf, { mode: 0o600 });
+      imageFilename = fname;
+      imageMime = detected.mime;
+    } catch {
+      return { ok: false, error: "خطا در ذخیره فایل تصویر رسید.", statusCode: 500 };
+    }
+  }
+
+  ensureUserBilling(params.uid, params.email);
+  const rec: PaymentReceiptRecord = {
+    id: receiptId,
+    uid: params.uid,
+    email: params.email,
+    productId: product.id,
+    productTitle: product.title,
+    minutesAmount: product.minutesAmount,
+    secondsAmount: product.secondsAmount,
+    originalAmountToman,
+    discountToman,
+    couponCode: appliedCoupon,
+    amountToman: finalAmountToman,
+    trackingCode,
+    senderCardLast4,
+    userNote,
+    hasImage: Boolean(imageFilename),
+    imageMime,
+    imageFilename,
+    status: "pending",
+    adminNote: "",
+    reviewedBy: null,
+    reviewedAt: null,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.receipts.unshift(rec);
+  if (store.receipts.length > MAX_RECEIPTS) {
+    const removed = store.receipts.splice(MAX_RECEIPTS);
+    for (const old of removed) {
+      if (old.imageFilename) {
+        const oldPath = resolveSafeReceiptPath(old.imageFilename);
+        if (oldPath && fs.existsSync(oldPath)) {
+          try { fs.unlinkSync(oldPath); } catch { /* ignore */ }
+        }
+      }
+    }
+  }
+
+  appendAuditEvent({
+    kind: "receipt_submitted",
+    severity: "info",
+    actor: maskEmail(params.email || params.uid),
+    summary: `ارسال رسید ${rec.id} برای ${rec.productTitle} (${rec.amountToman.toLocaleString("fa-IR")} تومان · پیگیری ${trackingCode.slice(0, 16)})`,
+    persist: false,
+  });
+  persistStore();
+
+  const { imageFilename: _hidden, ...publicRec } = rec;
+  void _hidden;
+  return { ok: true, receipt: publicRec };
+}
+
+export function getUserReceipts(uid: string): Omit<PaymentReceiptRecord, "imageFilename">[] {
+  const store = ensureStoreLoaded();
+  return store.receipts
+    .filter((r) => r.uid === uid)
+    .slice(0, 40)
+    .map(({ imageFilename: _hidden, ...rest }) => {
+      void _hidden;
+      return rest;
+    });
+}
+
+export function getAdminReceipts(): Omit<PaymentReceiptRecord, "imageFilename">[] {
+  const store = ensureStoreLoaded();
+  return store.receipts.slice(0, 300).map(({ imageFilename: _hidden, ...rest }) => {
+    void _hidden;
+    return rest;
+  });
+}
+
+export function readReceiptImageForAdmin(receiptId: string): {
+  buffer: Buffer;
+  mime: "image/jpeg" | "image/png" | "image/webp";
+  ext: "jpg" | "png" | "webp";
+} | null {
+  const cleanId = String(receiptId || "").trim();
+  if (!RECEIPT_ID_REGEX.test(cleanId)) return null;
+  const store = ensureStoreLoaded();
+  const rec = store.receipts.find((r) => r.id === cleanId);
+  if (!rec || !rec.imageFilename) return null;
+  const resolved = resolveSafeReceiptPath(rec.imageFilename);
+  if (!resolved || !fs.existsSync(resolved)) return null;
+  try {
+    const buffer = fs.readFileSync(resolved);
+    const detected = detectImageMimeFromMagic(buffer);
+    if (!detected) return null;
+    return { buffer, mime: detected.mime, ext: detected.ext };
+  } catch {
+    return null;
+  }
+}
+
+export function approvePaymentReceipt(
+  receiptId: string,
+  actor: string,
+  adminNote = "",
+):
+  | { ok: true; receipt: Omit<PaymentReceiptRecord, "imageFilename">; user: UserBillingRecord }
+  | { ok: false; error: string } {
+  const cleanId = String(receiptId || "").trim();
+  if (!RECEIPT_ID_REGEX.test(cleanId)) {
+    return { ok: false, error: "شناسه رسید نامعتبر است." };
+  }
+  const store = ensureStoreLoaded();
+  const rec = store.receipts.find((r) => r.id === cleanId);
+  if (!rec) return { ok: false, error: "رسید موردنظر پیدا نشد." };
+  // Atomic single-approval guard: prevents double crediting
+  if (rec.status !== "pending") {
+    return { ok: false, error: "این رسید قبلاً بررسی شده است." };
+  }
+
+  const nowIso = new Date().toISOString();
+  rec.status = "approved";
+  rec.adminNote = String(adminNote || "").trim().slice(0, 240);
+  rec.reviewedBy = maskEmail(actor);
+  rec.reviewedAt = nowIso;
+
+  // Increment coupon usage atomically when approved
+  if (rec.couponCode && Object.hasOwn(store.coupons, rec.couponCode)) {
+    const coupon = store.coupons[rec.couponCode];
+    coupon.usedCount = Math.max(0, (coupon.usedCount || 0) + 1);
+  }
+
+  const user = grantSecondsToUser(rec.uid, rec.email, rec.secondsAmount, rec.amountToman);
+  pushUserNotification({
+    uid: rec.uid,
+    title: `رسید پرداخت تأیید شد (+${rec.minutesAmount.toLocaleString("fa-IR")} دقیقه)`,
+    message: rec.adminNote
+      ? `${rec.productTitle} به حساب شما اضافه شد. پیام مدیریت: ${rec.adminNote}`
+      : `${rec.productTitle} پس از بررسی رسید با کد پیگیری ${rec.trackingCode} به موجودی دائمی شما اضافه شد.`,
+    kind: "receipt_approved",
+  });
+
+  appendAuditEvent({
+    kind: "receipt_approved",
+    severity: "warn",
+    actor: maskEmail(actor),
+    summary: `تأیید رسید ${rec.id} (+${rec.minutesAmount} دقیقه / ${rec.amountToman.toLocaleString("fa-IR")} تومان) برای ${maskEmail(rec.email || rec.uid)}`,
+    persist: false,
+  });
+  persistStore();
+
+  const { imageFilename: _hidden, ...publicRec } = rec;
+  void _hidden;
+  return { ok: true, receipt: publicRec, user };
+}
+
+export function rejectPaymentReceipt(
+  receiptId: string,
+  actor: string,
+  adminNote = "",
+):
+  | { ok: true; receipt: Omit<PaymentReceiptRecord, "imageFilename"> }
+  | { ok: false; error: string } {
+  const cleanId = String(receiptId || "").trim();
+  if (!RECEIPT_ID_REGEX.test(cleanId)) {
+    return { ok: false, error: "شناسه رسید نامعتبر است." };
+  }
+  const store = ensureStoreLoaded();
+  const rec = store.receipts.find((r) => r.id === cleanId);
+  if (!rec) return { ok: false, error: "رسید موردنظر پیدا نشد." };
+  if (rec.status !== "pending") {
+    return { ok: false, error: "این رسید قبلاً بررسی شده است." };
+  }
+
+  const nowIso = new Date().toISOString();
+  rec.status = "rejected";
+  rec.adminNote = String(adminNote || "").trim().slice(0, 240);
+  rec.reviewedBy = maskEmail(actor);
+  rec.reviewedAt = nowIso;
+
+  pushUserNotification({
+    uid: rec.uid,
+    title: "رسید پرداخت تأیید نشد",
+    message: rec.adminNote
+      ? `دلیل: ${rec.adminNote} (کد پیگیری: ${rec.trackingCode})`
+      : `رسید مربوط به ${rec.productTitle} (کد پیگیری: ${rec.trackingCode}) قابل تأیید نبود. در صورت کسر وجه با پشتیبانی تماس بگیرید.`,
+    kind: "receipt_rejected",
+  });
+
+  appendAuditEvent({
+    kind: "receipt_rejected",
+    severity: "info",
+    actor: maskEmail(actor),
+    summary: `رد رسید ${rec.id} (${rec.amountToman.toLocaleString("fa-IR")} تومان) برای ${maskEmail(rec.email || rec.uid)}${rec.adminNote ? ` · ${rec.adminNote.slice(0, 50)}` : ""}`,
+    persist: false,
+  });
+  persistStore();
+
+  const { imageFilename: _hidden, ...publicRec } = rec;
+  void _hidden;
+  return { ok: true, receipt: publicRec };
 }

@@ -112,7 +112,7 @@ const DEFAULT_APPEARANCE: AppearanceConfig = {
   autoTypeTrailingSpace: true,
   voicePunctuationEnabled: true,
   excludedApps: [],
-  autoHideFullscreen: false,
+  autoHideFullscreen: true,
   islandPaused: false,
   autoCalendarTheme: false,
   hotkeyAccelerator: "CommandOrControl+Space",
@@ -1720,7 +1720,7 @@ export default function App() {
     bridge
       .setRulesConfig({
         excludedApps: appearance.excludedApps ?? [],
-        autoHideFullscreen: Boolean(appearance.autoHideFullscreen),
+        autoHideFullscreen: appearance.autoHideFullscreen ?? true,
         manualPaused: Boolean(appearance.islandPaused),
       })
       .catch(() => {});

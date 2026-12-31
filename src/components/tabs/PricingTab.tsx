@@ -1,24 +1,96 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   CreditCard,
   Crown,
   Feather,
   Gem,
   HelpCircle,
+  Image as ImageIcon,
   Infinity as InfinityIcon,
   KeyRound,
+  Landmark,
   Loader2,
+  Receipt,
   ShieldCheck,
   Tag,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
+import { copyToClipboard } from "../../utils/clipboard";
 import { safeZarinpalCheckoutUrl } from "../../utils/safeUrl";
 import { formatDurationFa, formatFaNumber, formatMinutesLabel, formatToman } from "../../utils/timeFormat";
+
+interface BankTransferConfig {
+  enabled: boolean;
+  bankName: string;
+  accountHolder: string;
+  cardNumber: string;
+  iban: string;
+  instructions: string;
+}
+
+interface UserReceiptItem {
+  id: string;
+  productId: string;
+  productTitle: string;
+  minutesAmount: number;
+  amountToman: number;
+  discountToman: number;
+  couponCode: string | null;
+  trackingCode: string;
+  senderCardLast4: string;
+  hasImage: boolean;
+  status: "pending" | "approved" | "rejected";
+  adminNote: string;
+  createdAt: string;
+  reviewedAt: string | null;
+}
+
+function formatCardNumber(digits: string): string {
+  const clean = digits.replace(/[^0-9]/g, "").slice(0, 16);
+  return clean.replace(/(.{4})(?=.)/g, "$1 - ");
+}
+
+async function compressReceiptImage(file: File): Promise<string> {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    throw new Error("فقط تصاویر JPG، PNG یا WEBP مجاز هستند.");
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error("حجم فایل اصلی نباید بیشتر از ۱۰ مگابایت باشد.");
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("خواندن تصویر ممکن نشد."));
+      el.src = objectUrl;
+    });
+    const maxEdge = 1280;
+    const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("پردازش تصویر در مرورگر در دسترس نیست.");
+    ctx.drawImage(img, 0, 0, w, h);
+    let dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+    if (dataUrl.length > 2_200_000) {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.6);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 type PackTier = "starter" | "plus" | "pro" | "studio";
 
@@ -178,6 +250,44 @@ export function PricingTab({
   const [faqCategory, setFaqCategory] = useState<string>("همه");
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
 
+  // Card-to-card receipt transfer state
+  const [bankConfig, setBankConfig] = useState<BankTransferConfig | null>(null);
+  const [receiptPack, setReceiptPack] = useState<BillingProduct | null>(null);
+  const [trackingCode, setTrackingCode] = useState("");
+  const [senderCardLast4, setSenderCardLast4] = useState("");
+  const [receiptNote, setReceiptNote] = useState("");
+  const [receiptImageData, setReceiptImageData] = useState<string>("");
+  const [receiptImageName, setReceiptImageName] = useState<string>("");
+  const [submittingReceipt, setSubmittingReceipt] = useState(false);
+  const [myReceipts, setMyReceipts] = useState<UserReceiptItem[]>([]);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const receiptFormRef = useRef<HTMLDivElement | null>(null);
+  const receiptFileRef = useRef<HTMLInputElement | null>(null);
+
+  const loadMyReceipts = useCallback(async () => {
+    if (!user) {
+      setMyReceipts([]);
+      return;
+    }
+    try {
+      const token = await getIdToken();
+      if (!token) return;
+      const res = await fetch("/api/payments/receipts/mine", {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.receipts)) setMyReceipts(data.receipts);
+    } catch {
+      // ignore transient errors
+    }
+  }, [user, getIdToken]);
+
+  useEffect(() => {
+    void loadMyReceipts();
+  }, [loadMyReceipts]);
+
   useEffect(() => {
     let cancelled = false;
     fetch("/api/billing/plans", { cache: "no-store" })
@@ -189,6 +299,9 @@ export function PricingTab({
         }
         setZarinpalConfigured(Boolean(data?.zarinpalConfigured));
         setZarinpalSandbox(Boolean(data?.zarinpalSandbox ?? true));
+        if (data?.bankTransferConfig && typeof data.bankTransferConfig === "object") {
+          setBankConfig(data.bankTransferConfig as BankTransferConfig);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -210,6 +323,94 @@ export function PricingTab({
       cancelled = true;
     };
   }, []);
+
+  const handleOpenReceiptForm = (pack: BillingProduct) => {
+    if (!user) {
+      onNotify("برای ارسال رسید پرداخت ابتدا وارد حساب کاربری شوید");
+      onOpenAccount();
+      return;
+    }
+    setReceiptPack(pack);
+    setTimeout(() => {
+      receiptFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+  };
+
+  const handleReceiptFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressReceiptImage(file);
+      setReceiptImageData(compressed);
+      setReceiptImageName(file.name);
+      onNotify("تصویر رسید آماده ارسال شد");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "خطا در انتخاب تصویر رسید");
+      if (receiptFileRef.current) receiptFileRef.current.value = "";
+    }
+  };
+
+  const handleSubmitReceipt = async () => {
+    if (!receiptPack) return;
+    if (!user) {
+      onOpenAccount();
+      return;
+    }
+    if (trackingCode.trim().length < 4) {
+      onNotify("لطفاً کد پیگیری یا شماره مرجع واریز را وارد کنید");
+      return;
+    }
+    setSubmittingReceipt(true);
+    try {
+      const token = await getIdToken();
+      if (!token) {
+        onOpenAccount();
+        return;
+      }
+      const res = await fetch("/api/payments/receipts", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          productId: receiptPack.id,
+          couponCode: appliedCoupon?.code || "",
+          trackingCode: trackingCode.trim(),
+          senderCardLast4: senderCardLast4.trim(),
+          userNote: receiptNote.trim(),
+          imageBase64: receiptImageData,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify(data?.error || "ارسال رسید انجام نشد");
+        return;
+      }
+      onNotify("رسید شما ثبت شد و پس از تأیید مدیریت، زمان به‌صورت خودکار اضافه می‌شود");
+      setTrackingCode("");
+      setSenderCardLast4("");
+      setReceiptNote("");
+      setReceiptImageData("");
+      setReceiptImageName("");
+      setReceiptPack(null);
+      if (receiptFileRef.current) receiptFileRef.current.value = "";
+      await loadMyReceipts();
+    } catch {
+      onNotify("خطا در ارتباط با سرور هنگام ارسال رسید");
+    } finally {
+      setSubmittingReceipt(false);
+    }
+  };
+
+  const handleCopyText = async (key: string, val: string) => {
+    const ok = await copyToClipboard(val);
+    if (ok) {
+      setCopiedField(key);
+      onNotify("کپی شد");
+      setTimeout(() => setCopiedField((prev) => (prev === key ? null : prev)), 1500);
+    }
+  };
 
   const textMain = isLightSurface ? "text-zinc-900" : "text-zinc-100";
   const textSub = isLightSurface ? "text-zinc-600" : "text-zinc-400";
@@ -619,25 +820,275 @@ export function PricingTab({
                     </ul>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={buyingId === pack.id}
-                    onClick={() => void handleBuy(pack)}
-                    className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
-                      visual.ctaHighlight ? btnPrimary : btnSoft
-                    }`}
-                  >
-                    {buyingId === pack.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CreditCard className="h-3.5 w-3.5" />
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={buyingId === pack.id}
+                      onClick={() => void handleBuy(pack)}
+                      className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
+                        visual.ctaHighlight ? btnPrimary : btnSoft
+                      }`}
+                    >
+                      {buyingId === pack.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CreditCard className="h-3.5 w-3.5" />
+                      )}
+                      <span>خرید {pack.title} با زرین‌پال</span>
+                    </button>
+                    {bankConfig?.enabled && bankConfig?.cardNumber && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenReceiptForm(pack)}
+                        className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-[11px] font-semibold cursor-pointer transition-colors ${borderLine} ${
+                          receiptPack?.id === pack.id
+                            ? "bg-emerald-500/15 text-emerald-400 border-emerald-400/40"
+                            : isLightSurface
+                              ? "bg-white/60 text-zinc-800 hover:bg-white"
+                              : "bg-black/20 text-zinc-200 hover:bg-white/[0.08]"
+                        }`}
+                      >
+                        <Landmark className="h-3.5 w-3.5" />
+                        <span>کارت‌به‌کارت / ارسال رسید</span>
+                      </button>
                     )}
-                    <span>خرید {pack.title} با زرین‌پال</span>
-                  </button>
+                  </div>
                 </div>
               );
             })}
           </div>
+
+          {/* Card-to-card receipt submission panel */}
+          {bankConfig?.enabled && bankConfig?.cardNumber && receiptPack && (
+            <div
+              ref={receiptFormRef}
+              className={`rounded-2xl border p-4 space-y-3.5 ${
+                isLightSurface
+                  ? "border-emerald-500/40 bg-emerald-50/60"
+                  : "border-emerald-400/35 bg-emerald-500/[0.06]"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Landmark className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className={`text-xs font-bold ${textMain}`}>
+                      ارسال رسید کارت‌به‌کارت — {receiptPack.title} ({formatMinutesLabel(receiptPack.minutesAmount)})
+                    </div>
+                    <div className={`text-[11px] tabular-nums ${textSub}`}>
+                      مبلغ قابل واریز:{" "}
+                      <strong className={textMain}>
+                        {formatToman(
+                          appliedCoupon?.previews[receiptPack.id]?.finalAmountToman ??
+                            receiptPack.amountToman,
+                        )}
+                      </strong>
+                      {appliedCoupon?.code ? ` (با کد ${appliedCoupon.code})` : ""}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceiptPack(null)}
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${btnSoft}`}
+                  aria-label="بستن فرم رسید"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div
+                className={`rounded-xl border p-3 space-y-2 ${
+                  isLightSurface ? "bg-white/85 border-zinc-900/[0.08]" : "bg-black/30 border-white/[0.08]"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className={`text-[10.5px] ${textSub}`}>
+                      شماره کارت مقصد {bankConfig.bankName ? `(${bankConfig.bankName})` : ""}
+                    </div>
+                    <div className={`text-sm font-mono font-bold tracking-wider mt-0.5 ${textMain}`} dir="ltr">
+                      {formatCardNumber(bankConfig.cardNumber)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText("card", bankConfig.cardNumber)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer ${btnSoft}`}
+                  >
+                    {copiedField === "card" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>کپی کارت</span>
+                  </button>
+                </div>
+
+                {bankConfig.accountHolder && (
+                  <div className={`text-[11px] ${textSub}`}>
+                    به نام: <strong className={textMain}>{bankConfig.accountHolder}</strong>
+                  </div>
+                )}
+
+                {bankConfig.iban && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className={`text-[11px] font-mono ${textSub}`} dir="ltr">
+                      {bankConfig.iban}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText("iban", bankConfig.iban)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-medium cursor-pointer ${btnSoft}`}
+                    >
+                      {copiedField === "iban" ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      <span>کپی شبا</span>
+                    </button>
+                  </div>
+                )}
+
+                {bankConfig.instructions && (
+                  <p className={`text-[10.5px] leading-relaxed pt-1 ${textSub}`}>
+                    {bankConfig.instructions}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className={`text-[10.5px] font-medium ${textSub}`}>کد پیگیری / شماره مرجع *</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={trackingCode}
+                    onChange={(e) => setTrackingCode(e.target.value)}
+                    placeholder="مثلاً: 1234567890"
+                    className={`w-full rounded-xl border px-3 py-2 text-xs font-mono outline-none ${fieldCls}`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className={`text-[10.5px] font-medium ${textSub}`}>۴ رقم آخر کارت مبدأ (اختیاری)</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    maxLength={4}
+                    value={senderCardLast4}
+                    onChange={(e) => setSenderCardLast4(e.target.value.replace(/[^0-9۰-۹]/g, "").slice(0, 4))}
+                    placeholder="1234"
+                    className={`w-full rounded-xl border px-3 py-2 text-xs font-mono outline-none ${fieldCls}`}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className={`text-[10.5px] font-medium ${textSub}`}>توضیح کوتاه (اختیاری)</label>
+                <input
+                  type="text"
+                  value={receiptNote}
+                  onChange={(e) => setReceiptNote(e.target.value)}
+                  maxLength={280}
+                  placeholder="نام صاحب کارت یا ساعت واریز..."
+                  className={`w-full rounded-xl border px-3 py-2 text-xs outline-none ${fieldCls}`}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    ref={receiptFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleReceiptFileChange(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => receiptFileRef.current?.click()}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[11px] font-medium cursor-pointer ${btnSoft}`}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{receiptImageData ? "تغییر تصویر رسید" : "آپلود تصویر رسید"}</span>
+                  </button>
+                  {receiptImageData && (
+                    <span className={`inline-flex items-center gap-1 text-[10.5px] truncate max-w-[180px] text-emerald-400`}>
+                      <ImageIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{receiptImageName || "تصویر آماده"}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReceiptImageData("");
+                          setReceiptImageName("");
+                          if (receiptFileRef.current) receiptFileRef.current.value = "";
+                        }}
+                        className="cursor-pointer opacity-80 hover:opacity-100"
+                        aria-label="حذف تصویر"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submittingReceipt || trackingCode.trim().length < 4}
+                  onClick={() => void handleSubmitReceipt()}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50 ${btnPrimary}`}
+                >
+                  {submittingReceipt ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Receipt className="h-3.5 w-3.5" />
+                  )}
+                  <span>ثبت و ارسال رسید برای تأیید</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* User's submitted payment receipts */}
+          {user && myReceipts.length > 0 && (
+            <div className={`rounded-2xl border p-4 space-y-2.5 ${cardCls}`}>
+              <div className="flex items-center gap-2">
+                <Receipt className={`h-4 w-4 ${textMain}`} />
+                <div className={`text-xs font-bold ${textMain}`}>رسیدهای ارسالی من</div>
+              </div>
+              <div className="space-y-2 max-h-52 overflow-y-auto pl-1">
+                {myReceipts.map((r) => (
+                  <div
+                    key={r.id}
+                    className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${borderLine}`}
+                  >
+                    <div className="min-w-0">
+                      <div className={`text-[11.5px] font-semibold ${textMain}`}>
+                        {r.productTitle} (+{formatFaNumber(r.minutesAmount)} دقیقه) · {formatToman(r.amountToman)}
+                      </div>
+                      <div className={`text-[10.5px] font-mono mt-0.5 ${textSub}`} dir="ltr">
+                        کد پیگیری: {r.trackingCode}
+                        {r.hasImage ? " · با تصویر" : ""}
+                      </div>
+                      {r.adminNote && (
+                        <div className={`text-[10.5px] mt-0.5 ${r.status === "rejected" ? "text-rose-400" : "text-emerald-400"}`}>
+                          پاسخ مدیریت: {r.adminNote}
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                        r.status === "approved"
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : r.status === "rejected"
+                            ? "bg-rose-500/15 text-rose-400"
+                            : "bg-amber-500/15 text-amber-400"
+                      }`}
+                    >
+                      {r.status === "approved"
+                        ? "تأیید و شارژ شد"
+                        : r.status === "rejected"
+                          ? "تأیید نشد"
+                          : "در انتظار بررسی"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* License / Gift Code Redemption */}
           <div className={`rounded-2xl border p-4 space-y-2.5 ${cardCls}`}>

@@ -272,6 +272,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
   const [peeking, setPeeking] = useState(false);
   const [peekEmotion, setPeekEmotion] = useState<FaceEmotion>("curious");
   const [clockText, setClockText] = useState("");
+  const [engineSubTab, setEngineSubTab] = useState<"stt" | "tts" | "free">("stt");
   const leaveTimerRef = useRef<number | null>(null);
   const openTimerRef = useRef<number | null>(null);
   const quickFileRef = useRef<HTMLInputElement | null>(null);
@@ -2040,6 +2041,7 @@ export function DynamicIsland(props: DynamicIslandProps) {
                           onCheckFreeEndpoints={props.onCheckFreeEndpoints}
                           usageStats={props.usageStats}
                           onResetUsage={props.onResetUsage}
+                          initialSubTab={engineSubTab}
                         />
                       )}
 
@@ -2054,6 +2056,12 @@ export function DynamicIsland(props: DynamicIslandProps) {
                           onAddRegisteredModel={props.onAddRegisteredModel}
                           onRemoveRegisteredModel={props.onRemoveRegisteredModel}
                           onActivateLocalServer={props.onActivateLocalServer}
+                          onSelectOnlineTts={(patch) => {
+                            props.onEngineConfigChange(patch);
+                            setEngineSubTab("tts");
+                            onTabChange("engine");
+                            props.onNotify("سرویس آنلاین TTS انتخاب شد");
+                          }}
                         />
                       )}
 
