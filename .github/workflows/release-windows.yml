@@ -21,7 +21,6 @@ jobs:
     timeout-minutes: 25
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}\eb-cache
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -31,6 +30,10 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+
+      - name: Configure electron-builder cache path
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_ENV -Value "ELECTRON_BUILDER_CACHE=$env:RUNNER_TEMP\eb-cache" -Encoding utf8
 
       - name: Cache electron-builder binaries
         uses: actions/cache@v5
@@ -175,15 +178,15 @@ jobs:
             "**Download:** Click ``AvaFlow-Setup.exe`` below to install on Windows 10/11 (x64).",
             "**دانلود:** فقط فایل ``AvaFlow-Setup.exe`` زیر را دانلود و روی ویندوز ۱۰/۱۱ (۶۴ بیت) نصب کنید.",
             "",
+            "- Fixed Windows GitHub Actions CI build (Node 24 actions, timeouts, cache, unsigned build fast path)",
+            "- Added card-to-card bank transfer receipt payment flow with private admin approval queue & auto-crediting",
+            "- Fixed fullscreen & game auto-hide detection (ava-injector-v4.dll, SHQueryUserNotificationState, DWM bounds, DPI-aware)",
+            "- Exposed online TTS services (Cloud Default, Browser, OpenAI, GapGPT, AvalAI, ElevenLabs, Deepgram Aura) in Models tab",
             "- Real-time live streaming dictation & instant direct injection while speaking (Word, PowerPoint, Chrome, Telegram, VS Code)",
-            "- Upgraded Win32 injector (ava-injector-v3.dll) with zero-clipboard unicode-fast path & FIFO queue (no interleaving/stalls)",
             "- Zero wait for AI correction before injecting — manual Inject and Polish/Correct buttons preserved on demand",
             "- Smart GitHub Releases auto-updater with 4-hour background checks and silent in-place updates (no reinstall needed)",
             "- Time-based permanent packs (Starter, Plus, Pro, Studio) — no monthly expiry or auto-renewal",
-            "- Live categorized FAQs (16 items) managed dynamically from the Admin panel without rebuilding",
-            "- Admin manual credit adjustments with inline confirmation, user notifications, and single-grant revocation",
-            "- Reliable Windows auto-start (Run registry sync + login item + boot re-verification)",
-            "- Faster local Whisper & cloud STT with smart Persian-English & numeric auto-detection",
+            "- Live categorized FAQs managed dynamically from the Admin panel without rebuilding",
             "- Encrypted API key storage (Windows DPAPI) & offline Whisper support",
             "- License: Proprietary (All Rights Reserved) — free for end-user installation",
             "- Support: ali.1600.ashrafi@gmail.com"
